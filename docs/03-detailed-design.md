@@ -57,7 +57,7 @@
 | | 포스트별 최근 답글 | `post-replies:{postId}` | Sorted Set (member=replyId, score=작성시각) | 답글 작성 시 키가 있으면 추가, 없으면 첫 페이지 조회 시 재구성. 상한 100개, TTL 1시간 |
 | **불변 엔티티** | 포스트 본문 | `post:{postId}` | Hash `{authorId, content, createdAt}` | look-aside, TTL 1시간. 횟수는 담지 않는다 (`cnt:post`가 담당) |
 | | 작성자 프로필 | `user:{userId}` | Hash `{username, displayName, createdAt}` | look-aside, TTL 1시간. 프로필 수정 API가 없어 사실상 불변 |
-| **멤버십** | 팔로잉 | `following:{userId}` | Set (userId) | look-aside, TTL 1시간. 피드 조회 시 celebrity 필터링에 사용 |
+| **멤버십** | 팔로잉 중 celebrity | `celebrity-followees:{userId}` | String `"{threshold}:{id},{id}"` | follows ⋈ users 조인 결과를 look-aside, TTL 1분. 내 팔로우 변경 시 즉시 삭제, 남의 팔로워 수 변화는 TTL로 수렴(새 celebrity 글이 최대 1분 지연). 빈 결과가 흔해 Set이 아닌 문자열 ([케이스 04](case-studies/04-celebrity-followees-per-request-join.md)) |
 | | 팔로어 | (캐시 안 함 — DB 배치 조회) | — | 팬아웃 워커는 이벤트당 1회, 페이지 단위로 DB에서 직접 읽는다. 반복 조회가 아니라 캐시 실익이 낮음 |
 | | 좋아요 여부 | (캐시 안 함 — DB 배치 조회) | — | likedByMe는 `post_id IN (...) AND user_id = ?` PK 조회 1번. 예전의 `post-likers:{postId}` Set은 빈 Set을 만들 수 없어 좋아요 0개 포스트가 항상 miss였으므로 제거 ([케이스 03](case-studies/03-feed-read-path-round-trips.md)) |
 | **카운터** | 좋아요·답글 횟수 | `cnt:post:{postId}` | Hash `{likes, replies}` | look-aside + 쓰기 시 `HINCRBY` 증분, TTL 1시간 |
@@ -114,7 +114,7 @@ Redis 증분이 유실돼도(TTL 만료, 장애) 다음 miss 때 DB 컬럼값으
 GET /api/feed?cursor={nextCursor}&size=20
 
 1. feed:{me}에서 (작성시각, postId)가 커서 뒤인 것 최대 size개 → 푸시된 postId 목록
-2. 내가 팔로우한 celebrity 목록 조회 (follows ⋈ 팔로워 수 기준)
+2. 내가 팔로우한 celebrity 목록 조회 (`celebrity-followees:{me}` 캐시, miss면 follows ⋈ 팔로워 수 기준 조인)
 3. 각 celebrity의 최근 포스트를 pull (작성자별 포스트 캐시/DB)
 4. 1 + 3을 (postId, 작성시각) 참조만으로 병합 — postId 중복 제거, (작성시각, id) 역순 정렬, size개 절단
 5. 확정된 postId만 조립 (late hydration): post 캐시·카운터 캐시·user 캐시를 종류별로 파이프라인 1왕복, miss는 IN 쿼리 1번
@@ -123,7 +123,7 @@ GET /api/feed?cursor={nextCursor}&size=20
 ```
 
 - **커서 기반 페이지네이션**: offset 방식은 새 포스트 유입 시 중복/누락이 생기므로 커서를 쓴다. 정렬 키는 **(작성시각, id)** 이다 — 작성시각만으로는 고유하지 않아, 같은 밀리초 묶음의 중간에서 페이지가 끊기면 나머지가 누락된다 ([케이스 스터디 02](case-studies/02-same-millisecond-pagination.md)). DB는 `created_at < c OR (created_at = c AND id < cid)` keyset 조건과 `(x, created_at, id)` 인덱스의 역방향 스캔으로 처리한다.
-- 위 2번의 celebrity 목록 조회는 피드 요청마다 실행되지만 결과는 자주 바뀌지 않으므로 캐시 대상이다.
+- 위 2번의 celebrity 목록 조회는 사용자별로 1분 캐싱한다(`celebrity-followees:{userId}`). 캐시가 stale하면 과다 판정은 중복 제거가, 누락 판정은 TTL 뒤 pull이 바로잡으므로 영향은 최대 1분 지연이다 ([케이스 04](case-studies/04-celebrity-followees-per-request-join.md)).
 
 ### 구현에서 확정된 세부 사항과 알려진 한계
 
@@ -132,7 +132,7 @@ GET /api/feed?cursor={nextCursor}&size=20
 - **celebrity 깊은 페이지네이션 미지원**: celebrity pull은 `author-posts` 캐시(최근 100개)에서 가져오므로, 커서가 그보다 오래된 시점을 가리키면 celebrity 포스트는 병합 대상에서 빠진다. 일반 팔로잉의 push분은 `feed:{userId}`(최근 500개) 범위 안에서만 페이지네이션된다.
 - **`nextCursor` 휴리스틱**: 결과가 정확히 `size`개면 다음 페이지가 있다고 가정한다. 마지막 페이지가 정확히 `size`개로 끝나면 다음 호출이 빈 목록을 반환하며 자연 종료된다.
 - **언팔로우는 피드 캐시를 소급 정리하지 않는다**: 이미 push된 postId는 TTL/상한(500개)으로 자연 소멸할 때까지 남는다.
-- **조회 경로의 왕복 수**: 처음에는 postId마다 개별 Redis 호출이었고, 측정해 보니 피드 1회당 Redis 명령 129개·SQL 21개였다. 참조로 먼저 자른 뒤 확정된 글만 종류별 파이프라인으로 조회하도록 바꿔 왕복 약 10회·SQL 2회가 되었다 ([케이스 03](case-studies/03-feed-read-path-round-trips.md)). 파이프라인은 전용 커넥션이 필요하므로 Lettuce 커넥션 풀을 함께 둔다. 남은 SQL 1회는 celebrity 판정 조인이다.
+- **조회 경로의 왕복 수**: 처음에는 postId마다 개별 Redis 호출이었고, 측정해 보니 피드 1회당 Redis 명령 129개·SQL 21개였다. 참조로 먼저 자른 뒤 확정된 글만 종류별 파이프라인으로 조회하도록 바꿔 왕복 약 10회·SQL 2회가 되었다 ([케이스 03](case-studies/03-feed-read-path-round-trips.md)). 파이프라인은 전용 커넥션이 필요하므로 Lettuce 커넥션 풀을 함께 둔다. 이후 celebrity 판정 조인을 캐싱해 정상 상태의 SQL은 좋아요 여부 1회다 ([케이스 04](case-studies/04-celebrity-followees-per-request-join.md)).
 
 ## 3.5 좋아요·답글 쓰기 경로 (engagement 컨텍스트)
 

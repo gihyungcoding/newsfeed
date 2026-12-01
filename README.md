@@ -42,7 +42,7 @@ flowchart LR
 
 | 컨텍스트 | 책임 | 소유하는 캐시 |
 |----------|------|---------------|
-| `user` | 사용자, 팔로우 관계 | `user:{id}` `cnt:user:{id}` `following:{id}` |
+| `user` | 사용자, 팔로우 관계 | `user:{id}` `cnt:user:{id}` `celebrity-followees:{id}` |
 | `post` | 포스트 발행·조회, 좋아요/답글 **횟수의 소유자**, `post-created` 이벤트 발행 | `post:{id}` `author-posts:{id}` `cnt:post:{id}` |
 | `engagement` | 좋아요, 답글 | `post-replies:{id}` |
 | `fanout` | `post-created` 소비 → 팔로워 피드 캐시에 push (celebrity는 생략) | `feed:{id}` (쓰기) |
@@ -131,7 +131,7 @@ curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'    # likeCount=1, replyCount=
 ./gradlew test      # Docker 필요 (Testcontainers가 MySQL·Redis·Kafka를 띄움)
 ```
 
-**101개 테스트, 모두 통과.**
+**106개 테스트, 모두 통과.**
 
 | 종류 | 대상 |
 |------|------|
@@ -149,6 +149,7 @@ curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'    # likeCount=1, replyCount=
 | [01](docs/case-studies/01-collection-cache-partial-regeneration.md) | 만료된 컬렉션 캐시가 1건짜리 목록으로 되살아남 | 셀프 리뷰 → 재현 테스트 | 컬렉션 캐시의 완전성 불변식("추가는 있을 때만, 채우기는 없을 때만·용량만큼"), Lua 원자화, 팬아웃이 활성 사용자에게만 쓰는 부수 효과 |
 | [02](docs/case-studies/02-same-millisecond-pagination.md) | 같은 밀리초에 작성된 글이 페이지 경계에서 사라짐 | 셀프 리뷰 → 재현 테스트 | (작성시각, id) 복합 커서, InnoDB 암묵적 PK와 인덱스 방향, Redis 동점 멤버 사전순 정렬, 캐시 키 버전으로 무중단 포맷 전환 |
 | [03](docs/case-studies/03-feed-read-path-round-trips.md) | 피드 한 페이지에 Redis 왕복 129번, DB 쿼리 21번 | k6 부하 테스트 측정 | 참조로 자른 뒤 본문 조회(late hydration), 종류별 파이프라인, 부정 결과를 담지 못하는 캐시 제거, 파이프라인과 전용 커넥션 풀 — 101 → 557 RPS, p95 247 → 70ms |
+| [04](docs/case-studies/04-celebrity-followees-per-request-join.md) | 피드를 열 때마다 실행되던 celebrity 판정 조인 | 케이스 03 측정의 잔여 항목 | stale의 영향 범위 분석(과다는 중복 제거, 누락은 TTL만큼 지연), 빈 결과를 캐싱하는 형태 선택, 우연히 통과하는 무효화 테스트 — 조인이 피드 QPS가 아닌 활성 사용자/TTL에 비례 |
 
 ## 개발 중 실제로 겪고 해결한 문제들
 
