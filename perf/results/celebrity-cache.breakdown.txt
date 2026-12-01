@@ -1,0 +1,12 @@
+== 피드 조회 1건당 Redis 명령 (종류별)
+  hgetall            42.0
+  zrevrange           3.0
+  zrevrangebyscore    1.0
+  pexpire             1.0
+  incr                1.0
+  get                 1.0
+  exists              1.0
+  set                 0.2
+== 피드 조회 1건당 SQL (유형별)
+  0.98	SELECT `lje1_0` . `post_id` FROM `post_likes` `lje1_0` WHERE `lje1_0` . `user_id` = ? AND `lje1_0` . `post_id`
+  0.19	SELECT `fje1_0` . `followee_id` FROM FOLLOWS `fje1_0` , `users` `uje1_0` WHERE `uje1_0` . `id` = `fje1_0` . `f
