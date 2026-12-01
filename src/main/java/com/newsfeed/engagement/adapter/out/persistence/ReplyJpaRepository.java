@@ -10,10 +10,14 @@ import java.util.List;
 
 interface ReplyJpaRepository extends JpaRepository<ReplyJpaEntity, Long> {
 
-    // idx_replies_post_created(post_id, created_at DESC) 인덱스를 그대로 탄다
+    // keyset 페이지네이션 (created_at, id). idx_replies_post_created_id(post_id, created_at, id)를
+    // 역방향으로 스캔한다 (V2). post 컨텍스트의 PostJpaRepository.findByAuthor와 같은 규칙.
     @Query("select r from ReplyJpaEntity r where r.postId = :postId "
-            + "and (:cursor is null or r.createdAt < :cursor) order by r.createdAt desc")
+            + "and (:cursorAt is null or r.createdAt < :cursorAt "
+            + "     or (r.createdAt = :cursorAt and r.id < :cursorId)) "
+            + "order by r.createdAt desc, r.id desc")
     List<ReplyJpaEntity> findByPost(@Param("postId") long postId,
-                                    @Param("cursor") Instant cursor,
+                                    @Param("cursorAt") Instant cursorAt,
+                                    @Param("cursorId") Long cursorId,
                                     Pageable pageable);
 }

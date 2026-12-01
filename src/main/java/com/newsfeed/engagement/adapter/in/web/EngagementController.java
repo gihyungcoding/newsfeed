@@ -1,6 +1,7 @@
 package com.newsfeed.engagement.adapter.in.web;
 
 import com.newsfeed.common.auth.CurrentUserId;
+import com.newsfeed.common.pagination.Cursor;
 import com.newsfeed.engagement.application.port.in.CreateReplyUseCase;
 import com.newsfeed.engagement.application.port.in.GetRepliesUseCase;
 import com.newsfeed.engagement.application.port.in.LikePostUseCase;
@@ -59,11 +60,11 @@ public class EngagementController {
 
     @GetMapping("/api/posts/{postId}/replies")
     ReplyListResponse listReplies(@PathVariable long postId,
-                                  @RequestParam(required = false) Long cursor,
+                                  @RequestParam(required = false) String cursor,
                                   @RequestParam(defaultValue = "20") int size) {
-        GetRepliesUseCase.PagedReplies paged = getRepliesUseCase.list(postId, cursor, size);
+        GetRepliesUseCase.PagedReplies paged = getRepliesUseCase.list(postId, Cursor.decode(cursor), size);
         List<ReplyResponse> items = paged.items().stream().map(ReplyResponse::of).toList();
-        return new ReplyListResponse(items, paged.nextCursor());
+        return new ReplyListResponse(items, paged.nextCursor() == null ? null : paged.nextCursor().encode());
     }
 
     record CreateReplyRequest(@NotBlank @Size(max = 300) String content) {
@@ -75,6 +76,6 @@ public class EngagementController {
         }
     }
 
-    record ReplyListResponse(List<ReplyResponse> items, Long nextCursor) {
+    record ReplyListResponse(List<ReplyResponse> items, String nextCursor) {
     }
 }

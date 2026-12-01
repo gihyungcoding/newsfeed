@@ -1,12 +1,12 @@
 package com.newsfeed.post.adapter.out.persistence;
 
+import com.newsfeed.common.pagination.Cursor;
 import com.newsfeed.post.application.port.out.PostRepositoryPort;
 import com.newsfeed.post.domain.Post;
 import com.newsfeed.post.domain.PostCounts;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
 
-import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
@@ -30,8 +30,11 @@ class PostPersistenceAdapter implements PostRepositoryPort {
     }
 
     @Override
-    public List<Post> findByAuthor(long authorId, Instant cursor, int size) {
-        return postJpaRepository.findByAuthor(authorId, cursor, PageRequest.of(0, size))
+    public List<Post> findByAuthor(long authorId, Cursor cursor, int size) {
+        return postJpaRepository.findByAuthor(authorId,
+                        cursor == null ? null : cursor.createdAt(),
+                        cursor == null ? null : cursor.id(),
+                        PageRequest.of(0, size))
                 .stream().map(PostJpaEntity::toDomain).toList();
     }
 

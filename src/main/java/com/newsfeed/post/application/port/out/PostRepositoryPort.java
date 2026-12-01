@@ -1,5 +1,6 @@
 package com.newsfeed.post.application.port.out;
 
+import com.newsfeed.common.pagination.Cursor;
 import com.newsfeed.post.domain.Post;
 import com.newsfeed.post.domain.PostCounts;
 
@@ -13,8 +14,8 @@ public interface PostRepositoryPort {
 
     Optional<Post> findById(long postId);
 
-    /** authorId의 포스트를 작성시각 역순으로, cursor(있으면 그 시각보다 이전 것만) 페이지 조회. */
-    List<Post> findByAuthor(long authorId, Instant cursor, int size);
+    /** authorId의 포스트를 (작성시각, id) 역순으로, cursor가 있으면 그 뒤의 것만 페이지 조회. */
+    List<Post> findByAuthor(long authorId, Cursor cursor, int size);
 
     /** 여러 작성자의 포스트를 작성시각 역순으로 최대 limit개 (피드 재구성용). */
     List<Post> findRecentByAuthors(List<Long> authorIds, int limit);

@@ -2,6 +2,7 @@ package com.newsfeed.post;
 
 import com.newsfeed.TestcontainersConfiguration;
 import com.newsfeed.common.cache.RedisKeys;
+import com.newsfeed.common.cache.SortableMember;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -55,7 +56,7 @@ class PostFanoutIntegrationTest {
         long postId = createPost(mockMvc, alice, "팬아웃 대상 포스트");
 
         Set<String> feedMembers = awaitFeedContains(bob, postId);
-        assertThat(feedMembers).contains(String.valueOf(postId));
+        assertThat(feedMembers).contains(SortableMember.encode(postId));
         // 같은 배치로 처리된 carol은 피드 캐시가 없으므로 팬아웃이 키를 새로 만들지 않는다
         // (만들면 원소 1개짜리 "불완전한 피드"가 된다 — carol의 다음 조회가 DB에서 재구성한다)
         assertThat(redisTemplate.hasKey(RedisKeys.feed(carol))).isFalse();
@@ -71,7 +72,7 @@ class PostFanoutIntegrationTest {
         Instant deadline = Instant.now().plus(Duration.ofSeconds(10));
         while (Instant.now().isBefore(deadline)) {
             Set<String> members = redisTemplate.opsForZSet().range(key, 0, -1);
-            if (members != null && members.contains(String.valueOf(postId))) {
+            if (members != null && members.contains(SortableMember.encode(postId))) {
                 return members;
             }
             Thread.sleep(200);

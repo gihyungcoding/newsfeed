@@ -11,16 +11,20 @@ import java.util.List;
 
 interface PostJpaRepository extends JpaRepository<PostJpaEntity, Long> {
 
-    // idx_posts_author_created(author_id, created_at DESC) 인덱스를 그대로 탄다
+    // keyset 페이지네이션: 정렬 키 (created_at, id)가 고유하므로 같은 밀리초 묶음의 중간에서 끊겨도
+    // 누락·중복이 없다. idx_posts_author_created_id(author_id, created_at, id)를 역방향으로 스캔한다 (V2).
     @Query("select p from PostJpaEntity p where p.authorId = :authorId "
-            + "and (:cursor is null or p.createdAt < :cursor) order by p.createdAt desc")
+            + "and (:cursorAt is null or p.createdAt < :cursorAt "
+            + "     or (p.createdAt = :cursorAt and p.id < :cursorId)) "
+            + "order by p.createdAt desc, p.id desc")
     List<PostJpaEntity> findByAuthor(@Param("authorId") long authorId,
-                                     @Param("cursor") Instant cursor,
+                                     @Param("cursorAt") Instant cursorAt,
+                                     @Param("cursorId") Long cursorId,
                                      Pageable pageable);
 
     // 작성자 수가 많으면 IN 범위들을 합쳐 정렬해야 하므로(filesort) limit으로 상한을 둔다.
     // 콜드 스타트에서만 실행되는 경로라 피드 조회 핫패스에는 영향이 없다.
-    @Query("select p from PostJpaEntity p where p.authorId in :authorIds order by p.createdAt desc")
+    @Query("select p from PostJpaEntity p where p.authorId in :authorIds order by p.createdAt desc, p.id desc")
     List<PostJpaEntity> findRecentByAuthors(@Param("authorIds") List<Long> authorIds, Pageable pageable);
 
     @Modifying

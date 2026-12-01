@@ -1,6 +1,7 @@
 package com.newsfeed.post.adapter.in.web;
 
 import com.newsfeed.common.auth.CurrentUserId;
+import com.newsfeed.common.pagination.Cursor;
 import com.newsfeed.post.application.port.in.CreatePostUseCase;
 import com.newsfeed.post.application.port.in.GetUserPostsUseCase;
 import com.newsfeed.post.domain.Post;
@@ -39,11 +40,11 @@ public class PostController {
 
     @GetMapping("/api/users/{userId}/posts")
     PostListResponse listByAuthor(@PathVariable long userId,
-                                  @RequestParam(required = false) Long cursor,
+                                  @RequestParam(required = false) String cursor,
                                   @RequestParam(defaultValue = "20") int size) {
-        GetUserPostsUseCase.PagedPosts paged = getUserPostsUseCase.list(userId, cursor, size);
+        GetUserPostsUseCase.PagedPosts paged = getUserPostsUseCase.list(userId, Cursor.decode(cursor), size);
         List<PostResponse> items = paged.items().stream().map(PostResponse::of).toList();
-        return new PostListResponse(items, paged.nextCursor());
+        return new PostListResponse(items, paged.nextCursor() == null ? null : paged.nextCursor().encode());
     }
 
     record CreatePostRequest(@NotBlank @Size(max = 500) String content) {
@@ -55,6 +56,6 @@ public class PostController {
         }
     }
 
-    record PostListResponse(List<PostResponse> items, Long nextCursor) {
+    record PostListResponse(List<PostResponse> items, String nextCursor) {
     }
 }

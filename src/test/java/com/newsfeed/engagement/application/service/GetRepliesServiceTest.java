@@ -1,5 +1,6 @@
 package com.newsfeed.engagement.application.service;
 
+import com.newsfeed.common.pagination.Cursor;
 import com.newsfeed.engagement.application.port.in.GetRepliesUseCase.PagedReplies;
 import com.newsfeed.engagement.application.port.out.PostRepliesCachePort;
 import com.newsfeed.engagement.application.port.out.PostRepliesCachePort.Entry;
@@ -59,15 +60,16 @@ class GetRepliesServiceTest {
         PagedReplies result = service.list(100L, null, 1);
 
         assertThat(result.items()).extracting(Reply::id).containsExactly(2L);
-        assertThat(result.nextCursor()).isEqualTo(2000L);
+        assertThat(result.nextCursor()).isEqualTo(new Cursor(2000L, 2L));
         verify(postRepliesCache).fillIfAbsent(100L, List.of(new Entry(2L, 2000L), new Entry(1L, 1000L)));
     }
 
     @Test
     void 커서가_있으면_캐시를_보지_않고_DB로_깊은_페이지를_조회한다() {
-        given(replyRepository.findByPost(100L, Instant.ofEpochMilli(5000), 20)).willReturn(List.of(reply(1L, 1000)));
+        Cursor cursor = new Cursor(5000L, 7L);
+        given(replyRepository.findByPost(100L, cursor, 20)).willReturn(List.of(reply(1L, 1000)));
 
-        PagedReplies result = service.list(100L, 5000L, 20);
+        PagedReplies result = service.list(100L, cursor, 20);
 
         assertThat(result.items()).extracting(Reply::id).containsExactly(1L);
         verify(postRepliesCache, never()).recentReplyIds(anyLong(), anyInt());

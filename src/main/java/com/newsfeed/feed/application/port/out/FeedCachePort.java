@@ -1,5 +1,6 @@
 package com.newsfeed.feed.application.port.out;
 
+import com.newsfeed.common.pagination.Cursor;
 import com.newsfeed.feed.domain.PushedPost;
 
 import java.util.List;
@@ -10,8 +11,8 @@ import java.util.List;
  */
 public interface FeedCachePort {
 
-    /** cursor(작성시각 millis) 이전 것만, 최신순 최대 size개. cursor가 null이면 처음부터. */
-    List<PushedPost> readPushed(long userId, Long cursorEpochMillis, int size);
+    /** (작성시각, postId) 역순으로 cursor 뒤의 것만 최대 size개. cursor가 null이면 처음부터. */
+    List<PushedPost> readPushed(long userId, Cursor cursor, int size);
 
     /** 피드 캐시 키 자체가 있는지. 비어 보이는 것과 캐시가 없는 것(콜드 상태)을 구분하기 위해 쓴다. */
     boolean exists(long userId);

@@ -5,6 +5,9 @@
 - Base URL: `http://localhost:8080`
 - 인증: `X-USER-ID: {userId}` 헤더 (사용자 생성 API 제외 전부 필수)
 - 처리율 제한 초과 시: `429 Too Many Requests`
+- 목록 API는 커서 페이지네이션이다. 응답의 `nextCursor`를 다음 요청의 `cursor`로 그대로 넘긴다.
+  `nextCursor`는 **불투명 문자열**이며 클라이언트는 내부 형식을 해석하지 않는다. 정렬은 (작성시각, id) 역순이라
+  같은 시각에 작성된 항목도 누락·중복 없이 넘어간다. 형식이 잘못된 커서는 `400 INVALID_CURSOR`.
 - 오류 응답 형식:
 
 ```json
@@ -76,7 +79,7 @@ Content-Type: application/json
 ### 특정 사용자의 포스트 목록
 
 ```
-GET /api/users/{userId}/posts?cursor={epochMillis}&size=20
+GET /api/users/{userId}/posts?cursor={nextCursor}&size=20
 ```
 
 - 응답 `200 OK`
@@ -84,7 +87,7 @@ GET /api/users/{userId}/posts?cursor={epochMillis}&size=20
 ```json
 {
   "items": [ { "id": 100, "authorId": 1, "content": "...", "createdAt": "..." } ],
-  "nextCursor": 1720262096000
+  "nextCursor": "1720262096000_100"
 }
 ```
 
@@ -122,7 +125,7 @@ Content-Type: application/json
 ### 답글 목록
 
 ```
-GET /api/posts/{postId}/replies?cursor={epochMillis}&size=20
+GET /api/posts/{postId}/replies?cursor={nextCursor}&size=20
 ```
 
 - 응답 `200 OK`: `{ "items": [...], "nextCursor": ... }` (작성 시각 역순)
@@ -132,7 +135,7 @@ GET /api/posts/{postId}/replies?cursor={epochMillis}&size=20
 ### 피드 조회
 
 ```
-GET /api/feed?cursor={epochMillis}&size=20
+GET /api/feed?cursor={nextCursor}&size=20
 X-USER-ID: 2
 ```
 
@@ -151,7 +154,7 @@ X-USER-ID: 2
       "likedByMe": true
     }
   ],
-  "nextCursor": 1720262096000
+  "nextCursor": "1720262096000_100"
 }
 ```
 
