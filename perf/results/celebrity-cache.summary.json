@@ -1,0 +1,15 @@
+{
+  "label": "celebrity-cache",
+  "requests": 17044,
+  "rps": 567.8,
+  "latency_ms": {
+    "avg": 34.91,
+    "p(50)": 29.43,
+    "p(95)": 59.36,
+    "p(99)": 101.23,
+    "max": 713.3
+  },
+  "redis_cmds_per_req": 49.9,
+  "sql_queries_per_req": 1.01,
+  "check_pass_rate": 1
+}

@@ -1,6 +1,6 @@
 package com.newsfeed.user.adapter.out.redis;
 
-import com.newsfeed.user.application.port.out.FollowingCachePort;
+import com.newsfeed.user.application.port.out.CelebrityFolloweesCachePort;
 import com.newsfeed.user.application.port.out.UserCountCachePort;
 import com.newsfeed.user.domain.event.UserFollowedEvent;
 import com.newsfeed.user.domain.event.UserUnfollowedEvent;
@@ -16,24 +16,24 @@ import org.springframework.transaction.event.TransactionalEventListener;
 class FollowCacheSynchronizer {
 
     private final UserCountCachePort countCache;
-    private final FollowingCachePort followingCache;
+    private final CelebrityFolloweesCachePort celebrityFolloweesCache;
 
-    FollowCacheSynchronizer(UserCountCachePort countCache, FollowingCachePort followingCache) {
+    FollowCacheSynchronizer(UserCountCachePort countCache, CelebrityFolloweesCachePort celebrityFolloweesCache) {
         this.countCache = countCache;
-        this.followingCache = followingCache;
+        this.celebrityFolloweesCache = celebrityFolloweesCache;
     }
 
     @TransactionalEventListener
     void on(UserFollowedEvent event) {
         countCache.incrementIfPresent(event.followeeId(), 1, 0);   // 대상: 팔로워 +1
         countCache.incrementIfPresent(event.followerId(), 0, 1);   // 나: 팔로잉 +1
-        followingCache.evict(event.followerId());                  // 내 팔로잉 목록 무효화
+        celebrityFolloweesCache.evict(event.followerId());         // 내 celebrity 팔로잉 목록 무효화
     }
 
     @TransactionalEventListener
     void on(UserUnfollowedEvent event) {
         countCache.incrementIfPresent(event.followeeId(), -1, 0);
         countCache.incrementIfPresent(event.followerId(), 0, -1);
-        followingCache.evict(event.followerId());
+        celebrityFolloweesCache.evict(event.followerId());
     }
 }

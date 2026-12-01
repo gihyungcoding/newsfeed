@@ -29,9 +29,9 @@ public final class RedisKeys {
         return "cnt:user:" + userId;
     }
 
-    /** 팔로잉 목록 캐시 (Set). */
-    public static String following(long userId) {
-        return "following:" + userId;
+    /** 팔로잉 중 celebrity ID 목록 (String "{threshold}:{id},{id}"). 빈 결과도 캐싱해야 해서 Set이 아니다. */
+    public static String celebrityFollowees(long userId) {
+        return "celebrity-followees:" + userId;
     }
 
     /** 포스트 콘텐츠 캐시 (Hash {authorId, content, createdAt}). */
