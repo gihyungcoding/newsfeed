@@ -27,23 +27,29 @@ public class GetRepliesService implements GetRepliesUseCase {
 
     @Override
     public PagedReplies list(long postId, Long cursorEpochMillis, int size) {
-        if (cursorEpochMillis == null) {
-            List<Long> cachedIds = postRepliesCache.recentReplyIds(postId, size);
-            if (!cachedIds.isEmpty()) {
-                List<Reply> replies = replyRepository.findAllByIds(cachedIds).stream()
-                        .sorted(Comparator.comparing(Reply::createdAt).reversed())
-                        .toList();
-                return new PagedReplies(replies, nextCursor(replies, size));
-            }
+        if (cursorEpochMillis == null && size <= PostRepliesCachePort.CAPACITY) {
+            return firstPage(postId, size);
         }
-
         Instant cursor = cursorEpochMillis == null ? null : Instant.ofEpochMilli(cursorEpochMillis);
         List<Reply> items = replyRepository.findByPost(postId, cursor, size);
-        if (cursorEpochMillis == null) {
-            // 콜드 스타트: 캐시를 다시 채워 다음 조회부터는 캐시 히트가 되게 한다
-            items.forEach(r -> postRepliesCache.push(postId, r.id(), r.createdAt().toEpochMilli()));
-        }
         return new PagedReplies(items, nextCursor(items, size));
+    }
+
+    private PagedReplies firstPage(long postId, int size) {
+        List<Long> cachedIds = postRepliesCache.recentReplyIds(postId, size);
+        if (!cachedIds.isEmpty()) {
+            List<Reply> replies = replyRepository.findAllByIds(cachedIds).stream()
+                    .sorted(Comparator.comparing(Reply::createdAt).reversed())
+                    .toList();
+            return new PagedReplies(replies, nextCursor(replies, size));
+        }
+        // 콜드 스타트: 캐시를 요청 크기가 아니라 캐시 용량만큼 채운 뒤, 그중 요청 크기만 반환한다
+        List<Reply> fromDb = replyRepository.findByPost(postId, null, PostRepliesCachePort.CAPACITY);
+        postRepliesCache.fillIfAbsent(postId, fromDb.stream()
+                .map(r -> new PostRepliesCachePort.Entry(r.id(), r.createdAt().toEpochMilli()))
+                .toList());
+        List<Reply> page = fromDb.stream().limit(size).toList();
+        return new PagedReplies(page, nextCursor(page, size));
     }
 
     private Long nextCursor(List<Reply> items, int size) {

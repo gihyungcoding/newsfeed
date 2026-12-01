@@ -2,13 +2,16 @@ package com.newsfeed.feed.application.service;
 
 import com.newsfeed.engagement.application.port.in.GetLikedPostIdsUseCase;
 import com.newsfeed.feed.CelebrityThresholdProperties;
+import com.newsfeed.feed.FeedCacheProperties;
 import com.newsfeed.feed.application.port.in.GetFeedUseCase;
-import com.newsfeed.feed.application.port.out.FeedCacheReadPort;
+import com.newsfeed.feed.application.port.out.FeedCachePort;
 import com.newsfeed.feed.domain.PushedPost;
 import com.newsfeed.post.application.port.in.GetPostsByIdsUseCase;
 import com.newsfeed.post.application.port.in.GetPostsByIdsUseCase.PostView;
+import com.newsfeed.post.application.port.in.GetRecentPostRefsByAuthorsUseCase;
 import com.newsfeed.post.application.port.in.GetRecentPostsByAuthorUseCase;
 import com.newsfeed.user.application.port.in.GetCelebrityFolloweesUseCase;
+import com.newsfeed.user.application.port.in.GetFollowingIdsUseCase;
 import com.newsfeed.user.application.port.in.GetUserSummaryUseCase;
 import org.springframework.stereotype.Service;
 
@@ -25,37 +28,50 @@ import java.util.Set;
 @Service
 public class GetFeedService implements GetFeedUseCase {
 
-    private final FeedCacheReadPort feedCacheReadPort;
+    private final FeedCachePort feedCachePort;
     private final GetCelebrityFolloweesUseCase getCelebrityFolloweesUseCase;
+    private final GetFollowingIdsUseCase getFollowingIdsUseCase;
     private final GetRecentPostsByAuthorUseCase getRecentPostsByAuthorUseCase;
+    private final GetRecentPostRefsByAuthorsUseCase getRecentPostRefsByAuthorsUseCase;
     private final GetPostsByIdsUseCase getPostsByIdsUseCase;
     private final GetUserSummaryUseCase getUserSummaryUseCase;
     private final GetLikedPostIdsUseCase getLikedPostIdsUseCase;
     private final CelebrityThresholdProperties celebrityThresholdProperties;
+    private final FeedCacheProperties feedCacheProperties;
 
-    public GetFeedService(FeedCacheReadPort feedCacheReadPort,
+    public GetFeedService(FeedCachePort feedCachePort,
                           GetCelebrityFolloweesUseCase getCelebrityFolloweesUseCase,
+                          GetFollowingIdsUseCase getFollowingIdsUseCase,
                           GetRecentPostsByAuthorUseCase getRecentPostsByAuthorUseCase,
+                          GetRecentPostRefsByAuthorsUseCase getRecentPostRefsByAuthorsUseCase,
                           GetPostsByIdsUseCase getPostsByIdsUseCase,
                           GetUserSummaryUseCase getUserSummaryUseCase,
                           GetLikedPostIdsUseCase getLikedPostIdsUseCase,
-                          CelebrityThresholdProperties celebrityThresholdProperties) {
-        this.feedCacheReadPort = feedCacheReadPort;
+                          CelebrityThresholdProperties celebrityThresholdProperties,
+                          FeedCacheProperties feedCacheProperties) {
+        this.feedCachePort = feedCachePort;
         this.getCelebrityFolloweesUseCase = getCelebrityFolloweesUseCase;
+        this.getFollowingIdsUseCase = getFollowingIdsUseCase;
         this.getRecentPostsByAuthorUseCase = getRecentPostsByAuthorUseCase;
+        this.getRecentPostRefsByAuthorsUseCase = getRecentPostRefsByAuthorsUseCase;
         this.getPostsByIdsUseCase = getPostsByIdsUseCase;
         this.getUserSummaryUseCase = getUserSummaryUseCase;
         this.getLikedPostIdsUseCase = getLikedPostIdsUseCase;
         this.celebrityThresholdProperties = celebrityThresholdProperties;
+        this.feedCacheProperties = feedCacheProperties;
     }
 
     @Override
     public FeedPage get(long userId, Long cursorEpochMillis, int size) {
-        List<PushedPost> pushed = feedCacheReadPort.readPushed(userId, cursorEpochMillis, size);
-        List<PostView> pushedViews = getPostsByIdsUseCase.list(pushed.stream().map(PushedPost::postId).toList());
-
         List<Long> celebrityIds = getCelebrityFolloweesUseCase.celebrityFolloweeIds(
                 userId, celebrityThresholdProperties.celebrityThreshold());
+
+        if (!feedCachePort.exists(userId)) {
+            rebuildFeedCache(userId, celebrityIds);
+        }
+        List<PushedPost> pushed = feedCachePort.readPushed(userId, cursorEpochMillis, size);
+        List<PostView> pushedViews = getPostsByIdsUseCase.list(pushed.stream().map(PushedPost::postId).toList());
+
         List<PostView> celebrityViews = celebrityIds.stream()
                 .flatMap(id -> getRecentPostsByAuthorUseCase.recent(id, size).stream())
                 // celebrity pull은 "최근 N개"만 가져오므로, 페이지네이션 커서보다 최신인(이미 이전
@@ -91,6 +107,29 @@ public class GetFeedService implements GetFeedUseCase {
                 : null;
 
         return new FeedPage(items, nextCursor);
+    }
+
+    /**
+     * 콜드 스타트: 피드 캐시가 없으면(신규 사용자, TTL 만료된 장기 미접속자, Redis 재시작) DB에서 재구성한다.
+     * 팬아웃은 이미 존재하는 피드에만 push하므로, 캐시가 없는 동안 발행된 글도 여기서 함께 채워진다.
+     * celebrity는 조회 시점에 따로 pull해서 병합하므로 재구성 대상에서 뺀다.
+     *
+     * <p>팔로잉이 없거나 그들의 글이 하나도 없으면 채울 것이 없어 키가 생기지 않고, 다음 조회도 재구성을
+     * 시도한다. 이때 비용은 팔로잉 목록 조회(인덱스 범위 조회) 한 번이라 감수한다.
+     */
+    private void rebuildFeedCache(long userId, List<Long> celebrityIds) {
+        Set<Long> celebrities = Set.copyOf(celebrityIds);
+        List<Long> authorIds = getFollowingIdsUseCase.followingIds(userId).stream()
+                .filter(id -> !celebrities.contains(id))
+                .toList();
+        if (authorIds.isEmpty()) {
+            return;
+        }
+        List<PushedPost> entries = getRecentPostRefsByAuthorsUseCase
+                .recentByAuthors(authorIds, feedCacheProperties.maxSize()).stream()
+                .map(ref -> new PushedPost(ref.postId(), ref.createdAtEpochMillis()))
+                .toList();
+        feedCachePort.fillIfAbsent(userId, entries);
     }
 
     private FeedItem toFeedItem(PostView view, Map<Long, GetUserSummaryUseCase.UserSummary> authorCache,

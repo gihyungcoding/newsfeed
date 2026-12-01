@@ -34,21 +34,32 @@
 
 | 분류 | 변경 특성 | 갱신 전략 |
 |------|-----------|-----------|
-| **시간순 인덱스** | 앞쪽에 계속 추가되고 오래된 것은 밀려난다 | 쓰기 시점에 push(write-through) + 상한 컷 |
+| **시간순 인덱스** | 앞쪽에 계속 추가되고 오래된 것은 밀려난다 | 쓰기 시점에 push(**키가 있을 때만**) + 상한 컷. miss 시 DB에서 **캐시 용량만큼** 재구성 |
 | **불변 엔티티** | 생성 후 바뀌지 않는다 | look-aside. 무효화가 필요 없다 |
-| **멤버십** | 원소가 추가/제거된다 | 쓰기 시점에 add/remove |
-| **카운터** | 고빈도로 증감한다 | DB 원자 증감 + Redis 증분(키가 있을 때만) |
+| **멤버십** | 원소가 추가/제거된다 | 쓰기 시점에 add(**키가 있을 때만**)/remove. miss 시 DB로 판정 |
+| **카운터** | 고빈도로 증감한다 | DB 원자 증감 + Redis 증분(**키가 있을 때만**) |
+
+### 컬렉션 캐시의 완전성 규칙
+
+시간순 인덱스와 멤버십은 컬렉션이라, 읽는 쪽은 "키가 있으면 그 안의 원소가 전부"라고 믿고 쓴다. 이 믿음을 지키려면 두 가지 규칙이 필요하다.
+
+1. **추가는 키가 있을 때만.** TTL로 만료된 뒤의 쓰기가 키를 새로 만들면 원소 1개짜리 목록이 생기고, 읽는 쪽은 나머지 원소를 잃는다 (예: 좋아요 캐시 만료 후 다른 사용자가 좋아요 → 기존 좋아요가 `likedByMe=false`로 보임). 카운터의 "키가 있을 때만 증분"과 같은 원칙이다.
+2. **채우기는 키가 없을 때만, 요청 크기가 아니라 캐시 용량만큼.** 1건짜리 요청으로 1건만 채우면, 뒤따르는 20건짜리 요청이 그 1건을 완전한 목록으로 믿는다.
+
+존재 확인과 쓰기 사이에 만료가 끼어들 수 있으므로 둘은 Lua 스크립트로 원자화한다 (`common.cache.CollectionCacheScripts`). 남는 경쟁은 하나다 — 재구성이 DB를 읽은 직후·캐시를 채우기 직전에 새 글이 커밋되면, 그 글의 push는 키가 없어 건너뛰고 재구성 결과에도 빠진다. 이 누락은 캐시 TTL이 끝날 때까지 지속되며, 확률(재구성 수 ms 창 안의 커밋)과 영향(최신 글 1건이 늦게 보임)을 고려해 감수한다.
+
+부수 효과로 팬아웃 쓰기가 **최근에 피드를 본 사용자에게만** 일어난다. 피드 TTL(30일)이 사실상 "활성 사용자 집합"이 되어, 장기 미접속자 몫의 팬아웃 쓰기와 Redis 메모리가 사라진다.
 
 | 분류 | 대상 | Redis 키 | 자료구조 | 정책 |
 |------|------|----------|----------|------|
-| **시간순 인덱스** | 뉴스피드 | `feed:{userId}` | Sorted Set (member=postId, score=작성시각 epoch millis) | 팬아웃 워커가 push. 상한 500개 (`ZREMRANGEBYRANK feed:{id} 0 -501`), TTL 30일 (비활성 유저 자연 소멸) |
-| | 작성자별 최근 포스트 | `author-posts:{authorId}` | Sorted Set (member=postId, score=작성시각) | celebrity pull 경로가 매번 DB를 치지 않도록 발행 시 write-through. 상한 100개, TTL 1시간 |
-| | 포스트별 최근 답글 | `post-replies:{postId}` | Sorted Set (member=replyId, score=작성시각) | 답글 작성 시 write-through. 상한 100개, TTL 1시간 |
+| **시간순 인덱스** | 뉴스피드 | `feed:{userId}` | Sorted Set (member=postId, score=작성시각 epoch millis) | 팬아웃 워커가 키가 있는 피드에만 push. 없으면 조회 시 celebrity를 뺀 팔로잉의 최근 글로 재구성. 상한 500개, TTL 30일 (비활성 유저 자연 소멸) |
+| | 작성자별 최근 포스트 | `author-posts:{authorId}` | Sorted Set (member=postId, score=작성시각) | celebrity pull 경로가 매번 DB를 치지 않도록 발행 시 키가 있으면 추가, 없으면 조회 시 재구성. 상한 100개, TTL 1시간 |
+| | 포스트별 최근 답글 | `post-replies:{postId}` | Sorted Set (member=replyId, score=작성시각) | 답글 작성 시 키가 있으면 추가, 없으면 첫 페이지 조회 시 재구성. 상한 100개, TTL 1시간 |
 | **불변 엔티티** | 포스트 본문 | `post:{postId}` | Hash `{authorId, content, createdAt}` | look-aside, TTL 1시간. 횟수는 담지 않는다 (`cnt:post`가 담당) |
 | | 작성자 프로필 | `user:{userId}` | Hash `{username, displayName, createdAt}` | look-aside, TTL 1시간. 프로필 수정 API가 없어 사실상 불변 |
 | **멤버십** | 팔로잉 | `following:{userId}` | Set (userId) | look-aside, TTL 1시간. 피드 조회 시 celebrity 필터링에 사용 |
 | | 팔로어 | (캐시 안 함 — DB 배치 조회) | — | 팬아웃 워커는 이벤트당 1회, 페이지 단위로 DB에서 직접 읽는다. 반복 조회가 아니라 캐시 실익이 낮음 |
-| | 좋아요한 사용자 | `post-likers:{postId}` | Set (userId) | 좋아요/취소 시 add/remove, TTL 1시간. "내가 좋아요 했는지(likedByMe)" 판정 |
+| | 좋아요한 사용자 | `post-likers:{postId}` | Set (userId) | 좋아요 시 키가 있으면 add, 취소 시 remove, TTL 1시간. "내가 좋아요 했는지(likedByMe)" 판정 — 키가 없으면 DB(PK 조회)로 판정 |
 | **카운터** | 좋아요·답글 횟수 | `cnt:post:{postId}` | Hash `{likes, replies}` | look-aside + 쓰기 시 `HINCRBY` 증분, TTL 1시간 |
 | | 팔로어·팔로잉 횟수 | `cnt:user:{userId}` | Hash `{followers, following}` | look-aside + `HINCRBY` 증분. **celebrity 판정에 사용** (매번 `COUNT` 쿼리 방지) |
 
@@ -60,7 +71,7 @@
 ```
 
 - 포스트·답글은 불변(수정 기능 없음)으로 설계해 캐시 정합성 문제를 단순화한다.
-- 피드 캐시가 통째로 없는 경우(콜드 스타트, TTL 만료)는 DB에서 팔로잉들의 최근 포스트를 조회해 피드를 재구성하고 캐시를 다시 채운다.
+- 피드 캐시가 통째로 없는 경우(신규 사용자, TTL 만료, Redis 재시작)는 DB에서 팔로잉(celebrity 제외)의 최근 포스트를 조회해 피드를 재구성하고 캐시를 다시 채운다 (`GetFeedService.rebuildFeedCache`).
 
 ### 횟수 캐시의 정합성 전략
 
@@ -85,15 +96,15 @@ Redis 증분이 유실돼도(TTL 만료, 장애) 다음 miss 때 DB 컬럼값으
 2. authorId의 팔로워 수 조회
 3. 팔로워 수 > celebrity 임계값 → 종료 (팬아웃 생략)
 4. 팔로워 ID를 페이지 단위(예: 1,000명)로 배치 조회
-5. 배치마다 Redis pipeline으로:
+5. 배치마다 Lua 스크립트 1회로 (Redis 왕복 1번), 피드 키가 이미 있는 팔로워에 대해서만:
    - ZADD feed:{followerId} {createdAt} {postId}
    - ZREMRANGEBYRANK feed:{followerId} 0 -501   (상한 유지)
-   - EXPIRE feed:{followerId} 30d
+   - PEXPIRE feed:{followerId} 30d
 ```
 
 **설계 결정**
 - **페이지 단위 배치 조회**: 팔로워 목록을 한 번에 메모리에 올리지 않는다. 실제 대규모라면 팔로워 범위별로 메시지를 쪼개 여러 워커에 분산한다(로드맵에 기록).
-- **Redis pipeline**: 팔로워 1,000명 = 3,000개 명령을 왕복 1번으로 처리.
+- **배치 단위 Lua 스크립트**: 팔로워 1,000명 = 최대 3,000개 명령을 왕복 1번으로 처리하면서, "키가 있을 때만"이라는 조건을 원자적으로 지킨다. 다중 키 스크립트라 Redis Cluster로 가면 키들이 같은 슬롯이어야 하므로, 그때는 슬롯별로 묶어 호출한다.
 - **멱등성**: `ZADD`는 같은 (postId) 재추가 시 score만 갱신되므로, Kafka 재전달(at-least-once)이 발생해도 피드가 중복되지 않는다.
 - **컨슈머 그룹**: 파티션 키를 authorId로 잡아 동일 작성자의 이벤트 순서를 보장하면서 워커를 수평 확장할 수 있다.
 

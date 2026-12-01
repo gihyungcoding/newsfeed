@@ -18,6 +18,11 @@ interface PostJpaRepository extends JpaRepository<PostJpaEntity, Long> {
                                      @Param("cursor") Instant cursor,
                                      Pageable pageable);
 
+    // 작성자 수가 많으면 IN 범위들을 합쳐 정렬해야 하므로(filesort) limit으로 상한을 둔다.
+    // 콜드 스타트에서만 실행되는 경로라 피드 조회 핫패스에는 영향이 없다.
+    @Query("select p from PostJpaEntity p where p.authorId in :authorIds order by p.createdAt desc")
+    List<PostJpaEntity> findRecentByAuthors(@Param("authorIds") List<Long> authorIds, Pageable pageable);
+
     @Modifying
     @Query("update PostJpaEntity p set p.likeCount = p.likeCount + :delta where p.id = :postId")
     int incrementLikeCount(@Param("postId") long postId, @Param("delta") int delta);

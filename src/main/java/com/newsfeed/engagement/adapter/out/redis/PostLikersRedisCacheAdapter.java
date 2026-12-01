@@ -1,5 +1,6 @@
 package com.newsfeed.engagement.adapter.out.redis;
 
+import com.newsfeed.common.cache.CollectionCacheScripts;
 import com.newsfeed.common.cache.JitteredTtl;
 import com.newsfeed.common.cache.RedisKeys;
 import com.newsfeed.engagement.application.port.out.PostLikersCachePort;
@@ -20,10 +21,9 @@ class PostLikersRedisCacheAdapter implements PostLikersCachePort {
     }
 
     @Override
-    public void add(long postId, long userId) {
-        String key = RedisKeys.postLikers(postId);
-        redisTemplate.opsForSet().add(key, String.valueOf(userId));
-        redisTemplate.expire(key, JitteredTtl.of(BASE_TTL, 0.1));
+    public void addIfPresent(long postId, long userId) {
+        CollectionCacheScripts.setAddIfPresent(redisTemplate, RedisKeys.postLikers(postId),
+                String.valueOf(userId), JitteredTtl.of(BASE_TTL, 0.1));
     }
 
     @Override

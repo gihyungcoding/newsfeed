@@ -2,13 +2,14 @@ package com.newsfeed.user.application.service;
 
 import com.newsfeed.user.application.port.in.GetCelebrityFolloweesUseCase;
 import com.newsfeed.user.application.port.in.GetFollowerIdsUseCase;
+import com.newsfeed.user.application.port.in.GetFollowingIdsUseCase;
 import com.newsfeed.user.application.port.out.FollowRepositoryPort;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
 
 @Service
-public class FollowQueryService implements GetFollowerIdsUseCase, GetCelebrityFolloweesUseCase {
+public class FollowQueryService implements GetFollowerIdsUseCase, GetCelebrityFolloweesUseCase, GetFollowingIdsUseCase {
 
     private final FollowRepositoryPort followRepository;
 
@@ -19,6 +20,11 @@ public class FollowQueryService implements GetFollowerIdsUseCase, GetCelebrityFo
     @Override
     public List<Long> page(long followeeId, Long afterFollowerId, int limit) {
         return followRepository.findFollowerIds(followeeId, afterFollowerId, limit);
+    }
+
+    @Override
+    public List<Long> followingIds(long followerId) {
+        return followRepository.findFollowingIds(followerId);
     }
 
     @Override

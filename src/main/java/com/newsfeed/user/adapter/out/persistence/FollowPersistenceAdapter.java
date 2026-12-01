@@ -38,6 +38,11 @@ class FollowPersistenceAdapter implements FollowRepositoryPort {
     }
 
     @Override
+    public List<Long> findFollowingIds(long followerId) {
+        return followJpaRepository.findFollowingIds(followerId);
+    }
+
+    @Override
     public List<Long> findCelebrityFolloweeIds(long followerId, int celebrityThreshold) {
         return followJpaRepository.findCelebrityFolloweeIds(followerId, celebrityThreshold);
     }

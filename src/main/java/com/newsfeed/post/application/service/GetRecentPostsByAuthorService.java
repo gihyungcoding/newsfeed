@@ -30,19 +30,25 @@ public class GetRecentPostsByAuthorService implements GetRecentPostsByAuthorUseC
 
     @Override
     public List<GetPostsByIdsUseCase.PostView> recent(long authorId, int limit) {
-        List<Long> cachedIds = authorPostsCache.recentPostIds(authorId, limit);
-        if (!cachedIds.isEmpty()) {
-            return getPostsByIdsUseCase.list(cachedIds);
+        if (limit <= AuthorPostsCachePort.CAPACITY) {
+            List<Long> cachedIds = authorPostsCache.recentPostIds(authorId, limit);
+            if (!cachedIds.isEmpty()) {
+                return getPostsByIdsUseCase.list(cachedIds);
+            }
         }
-        // 콜드 스타트: author-posts 캐시가 비어 있으면(TTL 만료 등) DB에서 재구성한다.
-        // 콘텐츠 조립(+횟수 조립)은 getPostsByIdsUseCase에 위임한다 — 여기서 직접 PostView를
-        // 만들면 횟수 조립 로직이 두 곳에 중복된다. 그러기 위해 post 캐시부터 미리 채워
-        // list() 호출이 방금 조회한 내용을 DB에서 또 읽지 않게 한다.
-        List<Post> fromDb = postRepository.findByAuthor(authorId, null, limit);
-        fromDb.forEach(post -> {
-            authorPostsCache.push(authorId, post.id(), post.createdAt().toEpochMilli());
-            postCache.save(post);
-        });
-        return getPostsByIdsUseCase.list(fromDb.stream().map(Post::id).toList());
+        // 콜드 스타트(또는 캐시 용량을 넘는 요청): DB에서 읽는다.
+        // 캐시는 요청 크기가 아니라 캐시 용량만큼 채운다 — 작은 요청으로 채운 캐시를 이후의 큰 요청이
+        // 완전한 목록으로 믿으면 나머지 포스트가 사라진다.
+        List<Post> fromDb = postRepository.findByAuthor(authorId, null, Math.max(limit, AuthorPostsCachePort.CAPACITY));
+        authorPostsCache.fillIfAbsent(authorId, fromDb.stream()
+                .limit(AuthorPostsCachePort.CAPACITY)
+                .map(post -> new AuthorPostsCachePort.Entry(post.id(), post.createdAt().toEpochMilli()))
+                .toList());
+
+        // 실제로 반환할 포스트만 콘텐츠 캐시에 미리 채워, 이어지는 list() 호출이 DB를 다시 읽지 않게 한다.
+        // 콘텐츠·횟수 조립은 getPostsByIdsUseCase에 위임해 조립 로직을 한 곳에 둔다.
+        List<Post> page = fromDb.stream().limit(limit).toList();
+        page.forEach(postCache::save);
+        return getPostsByIdsUseCase.list(page.stream().map(Post::id).toList());
     }
 }

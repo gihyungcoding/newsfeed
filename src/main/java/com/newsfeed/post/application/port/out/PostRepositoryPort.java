@@ -16,6 +16,9 @@ public interface PostRepositoryPort {
     /** authorId의 포스트를 작성시각 역순으로, cursor(있으면 그 시각보다 이전 것만) 페이지 조회. */
     List<Post> findByAuthor(long authorId, Instant cursor, int size);
 
+    /** 여러 작성자의 포스트를 작성시각 역순으로 최대 limit개 (피드 재구성용). */
+    List<Post> findRecentByAuthors(List<Long> authorIds, int limit);
+
     /** 캐시 miss로 남은 ID들만 한 번의 IN 쿼리로 조회한다 (건별 findById 반복을 피한다). */
     List<Post> findAllByIds(List<Long> postIds);
 
