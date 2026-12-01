@@ -1,13 +1,16 @@
 package com.newsfeed.feed.application.port.in;
 
+import com.newsfeed.common.pagination.Cursor;
+
 import java.time.Instant;
 import java.util.List;
 
+/** 뉴스피드를 (작성시각, postId) 역순 커서로 조회한다. */
 public interface GetFeedUseCase {
 
-    FeedPage get(long userId, Long cursorEpochMillis, int size);
+    FeedPage get(long userId, Cursor cursor, int size);
 
-    record FeedPage(List<FeedItem> items, Long nextCursor) {
+    record FeedPage(List<FeedItem> items, Cursor nextCursor) {
     }
 
     record FeedItem(long postId, String content, Instant createdAt, AuthorInfo author,

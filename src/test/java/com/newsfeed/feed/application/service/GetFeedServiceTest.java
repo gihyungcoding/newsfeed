@@ -1,5 +1,6 @@
 package com.newsfeed.feed.application.service;
 
+import com.newsfeed.common.pagination.Cursor;
 import com.newsfeed.engagement.application.port.in.GetLikedPostIdsUseCase;
 import com.newsfeed.feed.CelebrityThresholdProperties;
 import com.newsfeed.feed.FeedCacheProperties;
@@ -145,19 +146,22 @@ class GetFeedServiceTest {
     }
 
     @Test
-    void 커서보다_최신인_celebrity_포스트는_제외한다() {
-        given(feedCachePort.readPushed(1L, 5000L, 20)).willReturn(List.of());
+    void celebrity_포스트는_복합_커서_뒤의_것만_남기고_같은_밀리초는_id_역순으로_정렬한다() {
+        Cursor cursor = new Cursor(5000L, 202L);
+        given(feedCachePort.readPushed(1L, cursor, 20)).willReturn(List.of());
         given(getPostsByIdsUseCase.list(List.of())).willReturn(List.of());
         given(getCelebrityFolloweesUseCase.celebrityFolloweeIds(1L, 1000)).willReturn(List.of(9L));
         given(getRecentPostsByAuthorUseCase.recent(9L, 20)).willReturn(List.of(
-                post(200L, 9L, 6000L), // cursor(5000)보다 최신 → 제외
-                post(201L, 9L, 4000L)  // cursor보다 과거 → 포함
+                post(200L, 9L, 6000L), // 커서보다 최신 → 제외
+                post(203L, 9L, 5000L), // 같은 밀리초, id가 커서보다 큼(이미 본 쪽) → 제외
+                post(199L, 9L, 4000L), // 커서보다 과거 → 포함
+                post(201L, 9L, 5000L)  // 같은 밀리초, id가 커서보다 작음 → 포함
         ));
         given(getUserSummaryUseCase.getSummary(9L)).willReturn(summary(9L));
 
-        GetFeedUseCase.FeedPage page = service(1000).get(1L, 5000L, 20);
+        GetFeedUseCase.FeedPage page = service(1000).get(1L, cursor, 20);
 
-        assertThat(page.items()).extracting(GetFeedUseCase.FeedItem::postId).containsExactly(201L);
+        assertThat(page.items()).extracting(GetFeedUseCase.FeedItem::postId).containsExactly(201L, 199L);
     }
 
     @Test
@@ -170,6 +174,6 @@ class GetFeedServiceTest {
 
         GetFeedUseCase.FeedPage page = service(1000).get(1L, null, 1);
 
-        assertThat(page.nextCursor()).isEqualTo(3000L);
+        assertThat(page.nextCursor()).isEqualTo(new Cursor(3000L, 100L));
     }
 }

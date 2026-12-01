@@ -66,24 +66,24 @@ class FeedApiIntegrationTest {
         String page1 = page1Result.getResponse().getContentAsString();
         org.assertj.core.api.Assertions.assertThat(page1).contains("\"postId\":" + secondPostId);
 
-        long cursor = extractNextCursor(page1);
+        String cursor = extractNextCursor(page1);
 
         MvcResult page2Result = mockMvc.perform(get("/api/feed")
-                        .param("size", "1").param("cursor", String.valueOf(cursor))
+                        .param("size", "1").param("cursor", cursor)
                         .header("X-USER-ID", bob))
                 .andExpect(status().isOk())
                 .andReturn();
         String page2 = page2Result.getResponse().getContentAsString();
 
         // 회귀 방지: 커서를 넘겨도 1페이지의 postId가 재조회되는 버그가 있었다
-        // (double 정밀도 문제로 cursor exclusive 처리가 무력화됨 — feed:{id} score가
-        // epoch millis처럼 13자리 큰 수일 때 1e-6 같은 작은 epsilon은 반올림으로 사라진다)
+        // (예전 구현은 "score < 커서 - epsilon"으로 경계를 표현했는데, 13자리 epoch millis에서
+        // 1e-6 같은 작은 epsilon은 double 반올림으로 사라졌다. 지금은 복합 커서로 경계를 판정한다)
         org.assertj.core.api.Assertions.assertThat(page2).contains("\"postId\":" + firstPostId);
         org.assertj.core.api.Assertions.assertThat(page2).doesNotContain("\"postId\":" + secondPostId);
     }
 
-    private long extractNextCursor(String body) {
-        return Long.parseLong(body.replaceAll(".*\"nextCursor\":(\\d+).*", "$1"));
+    private String extractNextCursor(String body) {
+        return body.replaceAll(".*\"nextCursor\":\"([^\"]+)\".*", "$1");
     }
 
     private String awaitFeedContains(long userId, long postId) throws Exception {

@@ -10,9 +10,13 @@ public final class RedisKeys {
     private RedisKeys() {
     }
 
-    /** 뉴스피드 캐시 (Sorted Set, member=postId, score=작성시각). */
+    // 시간순 인덱스(Sorted Set) 키들은 v2: 멤버를 SortableMember(19자리 0 채움)로 바꾸면서 저장 포맷이
+    // 달라졌다. 같은 키에 옛 포맷("10")과 새 포맷("000...10")이 섞이면 같은 글이 두 번 들어가므로 키를
+    // 분리한다. 옛 키는 TTL로 자연 소멸하고, 새 키는 조회 시 콜드 스타트 재구성으로 채워진다.
+
+    /** 뉴스피드 캐시 (Sorted Set, member=SortableMember(postId), score=작성시각). */
     public static String feed(long userId) {
-        return "feed:" + userId;
+        return "feed:v2:" + userId;
     }
 
     /** 사용자 프로필 캐시 (Hash). */
@@ -37,7 +41,7 @@ public final class RedisKeys {
 
     /** celebrity 최근 포스트 목록 (Sorted Set) — fanout-on-read pull 경로용. */
     public static String authorPosts(long authorId) {
-        return "author-posts:" + authorId;
+        return "author-posts:v2:" + authorId;
     }
 
     /** 좋아요 누른 사용자 목록 (Set). */
@@ -47,7 +51,7 @@ public final class RedisKeys {
 
     /** 답글 ID 목록 (Sorted Set). */
     public static String postReplies(long postId) {
-        return "post-replies:" + postId;
+        return "post-replies:v2:" + postId;
     }
 
     /** 좋아요/답글 횟수 캐시 (Hash {likes, replies}). */

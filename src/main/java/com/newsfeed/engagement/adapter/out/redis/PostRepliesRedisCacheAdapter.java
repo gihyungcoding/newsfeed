@@ -4,6 +4,7 @@ import com.newsfeed.common.cache.CollectionCacheScripts;
 import com.newsfeed.common.cache.CollectionCacheScripts.ScoredMember;
 import com.newsfeed.common.cache.JitteredTtl;
 import com.newsfeed.common.cache.RedisKeys;
+import com.newsfeed.common.cache.SortableMember;
 import com.newsfeed.engagement.application.port.out.PostRepliesCachePort;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
@@ -27,13 +28,13 @@ class PostRepliesRedisCacheAdapter implements PostRepliesCachePort {
     @Override
     public void pushIfPresent(long postId, long replyId, long createdAtEpochMillis) {
         CollectionCacheScripts.zsetAddIfPresent(redisTemplate, List.of(RedisKeys.postReplies(postId)),
-                String.valueOf(replyId), createdAtEpochMillis, CAPACITY, JitteredTtl.of(BASE_TTL, 0.1));
+                SortableMember.encode(replyId), createdAtEpochMillis, CAPACITY, JitteredTtl.of(BASE_TTL, 0.1));
     }
 
     @Override
     public void fillIfAbsent(long postId, List<Entry> entries) {
         CollectionCacheScripts.zsetFillIfAbsent(redisTemplate, RedisKeys.postReplies(postId),
-                entries.stream().map(e -> new ScoredMember(String.valueOf(e.replyId()), e.createdAtEpochMillis())).toList(),
+                entries.stream().map(e -> new ScoredMember(SortableMember.encode(e.replyId()), e.createdAtEpochMillis())).toList(),
                 CAPACITY, JitteredTtl.of(BASE_TTL, 0.1));
     }
 
@@ -43,6 +44,6 @@ class PostRepliesRedisCacheAdapter implements PostRepliesCachePort {
         if (members == null) {
             return List.of();
         }
-        return members.stream().map(Long::parseLong).toList();
+        return members.stream().map(SortableMember::decode).toList();
     }
 }

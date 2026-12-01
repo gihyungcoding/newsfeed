@@ -2,6 +2,7 @@ package com.newsfeed.post;
 
 import com.newsfeed.TestcontainersConfiguration;
 import com.newsfeed.common.cache.RedisKeys;
+import com.newsfeed.common.cache.SortableMember;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -51,6 +52,6 @@ class PostFanoutCelebrityIntegrationTest {
         Thread.sleep(2000);
         Set<String> feedMembers = redisTemplate.opsForZSet().range(RedisKeys.feed(follower), 0, -1);
 
-        assertThat(feedMembers == null || !feedMembers.contains(String.valueOf(postId))).isTrue();
+        assertThat(feedMembers == null || !feedMembers.contains(SortableMember.encode(postId))).isTrue();
     }
 }

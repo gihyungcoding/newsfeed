@@ -111,23 +111,24 @@ Redis 증분이 유실돼도(TTL 만료, 장애) 다음 miss 때 DB 컬럼값으
 ## 3.4 피드 조회 상세 (하이브리드 read path)
 
 ```
-GET /api/feed?cursor={epochMillis}&size=20
+GET /api/feed?cursor={nextCursor}&size=20
 
-1. ZREVRANGEBYSCORE feed:{me} (cursor 미만) LIMIT size → 푸시된 postId 목록
+1. feed:{me}에서 (작성시각, postId)가 커서 뒤인 것 최대 size개 → 푸시된 postId 목록
 2. 내가 팔로우한 celebrity 목록 조회 (follows ⋈ 팔로워 수 기준)
 3. 각 celebrity의 최근 포스트를 pull (작성자별 포스트 캐시/DB)
 4. 1 + 3을 createdAt 역순으로 병합, postId 중복 제거, size개 절단
 5. postId → post 캐시(miss 시 DB) 조립, authorId → user 캐시 조립
 6. postId → 카운터 캐시(`cnt:post:{id}`)에서 likeCount/replyCount, 멤버십 캐시(`post-likers:{id}`)에서 likedByMe 조립
-7. 응답: items[] + nextCursor(마지막 아이템의 createdAt)
+7. 응답: items[] + nextCursor(마지막 아이템의 (createdAt, postId)를 인코딩한 불투명 문자열)
 ```
 
-- **커서 기반 페이지네이션**: offset 방식은 새 포스트 유입 시 중복/누락이 생기므로 시각 기반 커서를 쓴다.
+- **커서 기반 페이지네이션**: offset 방식은 새 포스트 유입 시 중복/누락이 생기므로 커서를 쓴다. 정렬 키는 **(작성시각, id)** 이다 — 작성시각만으로는 고유하지 않아, 같은 밀리초 묶음의 중간에서 페이지가 끊기면 나머지가 누락된다 ([케이스 스터디 02](case-studies/02-same-millisecond-pagination.md)). DB는 `created_at < c OR (created_at = c AND id < cid)` keyset 조건과 `(x, created_at, id)` 인덱스의 역방향 스캔으로 처리한다.
 - 위 2번의 celebrity 목록 조회는 피드 요청마다 실행되지만 결과는 자주 바뀌지 않으므로 캐시 대상이다.
 
 ### 구현에서 확정된 세부 사항과 알려진 한계
 
-- **"cursor 미만(제외)" 처리**: Spring Data Redis의 `ZSetOperations.reverseRangeByScoreWithScores`는 `double` min/max 오버로드만 제공해 Redis CLI의 `(cursor` 문법을 쓸 수 없다. 대신 cursor에서 `0.5`를 뺀 값을 상한으로 쓴다. score가 정수 밀리초(13자리)라 `1e-6` 같은 작은 값은 double 유효자릿수 한계로 반올림되어 사라진다 — 실제로 겪은 버그이며, 정수 score 간 최소 간격(1)의 절반인 0.5가 안전하다.
+- **Redis 피드의 커서 경계 처리**: 피드 ZSet은 score=작성시각, member=19자리로 0을 채운 postId다. Redis는 score가 같으면 멤버를 사전순으로 정렬하는데, 0을 채워 두었으므로 사전순 = 숫자순이 되어 Redis의 역순 조회가 커서의 정렬 규칙과 일치한다. 다음 페이지는 "score ≤ 커서 시각"으로 경계 밀리초를 포함해 가져오고(동점 수만큼 `ZCOUNT`로 더 가져옴), 이미 본 동점 항목을 애플리케이션에서 걸러낸다. 경계를 double 범위로 표현하지 않으므로, 예전에 쓰던 "커서 − 0.5" 우회(13자리 epoch millis에서 `1e-6`이 반올림으로 사라졌던 버그의 수정)도 함께 사라졌다.
+- **캐시 저장 포맷 변경과 키 버전**: 멤버 인코딩을 바꾸면서 시간순 인덱스 키를 `v2`로 올렸다(`feed:v2:{id}` 등). 같은 키에 옛 포맷과 새 포맷이 섞이면 같은 글이 두 번 들어가기 때문이다. 옛 키는 TTL로 자연 소멸하고, 새 키는 콜드 스타트 재구성(§3.2)이 채우므로 별도의 마이그레이션 작업이 필요 없다.
 - **celebrity 깊은 페이지네이션 미지원**: celebrity pull은 `author-posts` 캐시(최근 100개)에서 가져오므로, 커서가 그보다 오래된 시점을 가리키면 celebrity 포스트는 병합 대상에서 빠진다. 일반 팔로잉의 push분은 `feed:{userId}`(최근 500개) 범위 안에서만 페이지네이션된다.
 - **`nextCursor` 휴리스틱**: 결과가 정확히 `size`개면 다음 페이지가 있다고 가정한다. 마지막 페이지가 정확히 `size`개로 끝나면 다음 호출이 빈 목록을 반환하며 자연 종료된다.
 - **언팔로우는 피드 캐시를 소급 정리하지 않는다**: 이미 push된 postId는 TTL/상한(500개)으로 자연 소멸할 때까지 남는다.

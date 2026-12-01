@@ -3,6 +3,7 @@ package com.newsfeed.fanout.adapter.out.redis;
 import com.newsfeed.common.cache.CollectionCacheScripts;
 import com.newsfeed.common.cache.JitteredTtl;
 import com.newsfeed.common.cache.RedisKeys;
+import com.newsfeed.common.cache.SortableMember;
 import com.newsfeed.fanout.application.port.out.FeedCacheWritePort;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
@@ -34,6 +35,6 @@ class FeedCacheWriteRedisAdapter implements FeedCacheWritePort {
         Duration ttl = JitteredTtl.of(Duration.ofDays(feedCacheProperties.cacheTtlDays()), 0.1);
         CollectionCacheScripts.zsetAddIfPresent(redisTemplate,
                 followerIds.stream().map(RedisKeys::feed).toList(),
-                String.valueOf(postId), createdAtEpochMillis, feedCacheProperties.maxSize(), ttl);
+                SortableMember.encode(postId), createdAtEpochMillis, feedCacheProperties.maxSize(), ttl);
     }
 }

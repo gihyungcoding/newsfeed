@@ -4,6 +4,8 @@ import com.newsfeed.common.cache.CollectionCacheScripts;
 import com.newsfeed.common.cache.CollectionCacheScripts.ScoredMember;
 import com.newsfeed.common.cache.JitteredTtl;
 import com.newsfeed.common.cache.RedisKeys;
+import com.newsfeed.common.cache.SortableMember;
+import com.newsfeed.common.pagination.Cursor;
 import com.newsfeed.feed.FeedCacheProperties;
 import com.newsfeed.feed.application.port.out.FeedCachePort;
 import com.newsfeed.feed.domain.PushedPost;
@@ -17,21 +19,22 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * feed:{userId} 캐시. Boot 4의 {@code ZSetOperations}는 (역)범위 조회에 {@code Range}/
- * {@code Limit} 조합이 아니라 {@code double} min/max 오버로드만 제공한다. score가 항상 정수
- * 밀리초이므로, "cursor 미만(제외)"을 표현하려고 작은 값을 빼는 방식(epsilon trick)을 쓴다 —
- * Redis CLI의 {@code ZREVRANGEBYSCORE key (cursor +inf} 문법과 동등한 효과를 낸다.
+ * feed:{userId} 캐시. score = 작성시각(epoch millis), member = SortableMember(postId).
  *
- * <p>epsilon 크기 선택에 주의가 필요하다: cursor는 epoch millis라 이미 13자리 정수다.
- * double의 유효자릿수는 약 15~17자리뿐이라, {@code 0.000001}처럼 너무 작은 값을 빼면
- * 반올림으로 원래 값과 완전히 같아져 버려(제외가 동작하지 않음) 실제로 겪은 버그다.
- * 두 score(정수 밀리초) 사이의 최소 간격은 1이므로, 그 절반인 {@code 0.5}를 빼면 항상
- * 정밀도 문제 없이 "바로 아래 정수보다는 크고 cursor보다는 작은" 값이 된다.
+ * <p>정렬은 (score desc, postId desc)이다. Redis는 score가 같으면 멤버를 사전순으로 정렬하는데,
+ * 멤버를 19자리로 0을 채워 두었으므로 사전순 = postId 숫자순이다. 즉 Redis의 역순 조회 결과가
+ * 그대로 커서의 정렬 규칙과 일치한다.
+ *
+ * <p>커서 다음 페이지는 "score &lt;= 커서 시각"으로 <b>경계 밀리초를 포함해</b> 가져온 뒤,
+ * 같은 밀리초 중 이미 본 항목(postId &gt;= 커서 id)을 걸러낸다. 걸러질 수 있는 항목은 경계 밀리초의
+ * 동점뿐이므로 ZCOUNT로 그 수만큼 더 가져오면 size개를 보장한다. 경계를 Redis의 double 범위
+ * 조건으로 표현하지 않으므로, 예전에 쓰던 "커서 - 0.5" 같은 부동소수점 우회가 필요 없다.
  */
 @Component
 class FeedCacheRedisAdapter implements FeedCachePort {
 
-    private static final double EPSILON = 0.5;
+    private static final Comparator<PushedPost> NEWEST_FIRST =
+            Comparator.comparingLong(PushedPost::createdAtEpochMillis).thenComparingLong(PushedPost::postId).reversed();
 
     private final StringRedisTemplate redisTemplate;
     private final FeedCacheProperties feedCacheProperties;
@@ -42,17 +45,26 @@ class FeedCacheRedisAdapter implements FeedCachePort {
     }
 
     @Override
-    public List<PushedPost> readPushed(long userId, Long cursorEpochMillis, int size) {
-        double max = cursorEpochMillis == null ? Double.POSITIVE_INFINITY : cursorEpochMillis - EPSILON;
-        Set<ZSetOperations.TypedTuple<String>> tuples = redisTemplate.opsForZSet()
-                .reverseRangeByScoreWithScores(RedisKeys.feed(userId), Double.NEGATIVE_INFINITY, max, 0, size);
+    public List<PushedPost> readPushed(long userId, Cursor cursor, int size) {
+        String key = RedisKeys.feed(userId);
+        ZSetOperations<String, String> zset = redisTemplate.opsForZSet();
+        Set<ZSetOperations.TypedTuple<String>> tuples;
+        if (cursor == null) {
+            tuples = zset.reverseRangeByScoreWithScores(key, Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY, 0, size);
+        } else {
+            double boundary = cursor.createdAtEpochMillis();
+            Long ties = zset.count(key, boundary, boundary);
+            long fetch = size + (ties == null ? 0 : ties);
+            tuples = zset.reverseRangeByScoreWithScores(key, Double.NEGATIVE_INFINITY, boundary, 0, fetch);
+        }
         if (tuples == null) {
             return List.of();
         }
-        // Set의 반환 순서에 기대지 않고 score 기준으로 명시적으로 정렬한다 (방어적 정확성)
         return tuples.stream()
-                .sorted(Comparator.comparing(ZSetOperations.TypedTuple<String>::getScore).reversed())
-                .map(t -> new PushedPost(Long.parseLong(t.getValue()), t.getScore().longValue()))
+                .map(t -> new PushedPost(SortableMember.decode(t.getValue()), t.getScore().longValue()))
+                .filter(p -> cursor == null || cursor.isFollowedBy(p.createdAtEpochMillis(), p.postId()))
+                .sorted(NEWEST_FIRST) // Set의 반환 순서에 기대지 않는다 (방어적 정확성)
+                .limit(size)
                 .toList();
     }
 
@@ -64,7 +76,7 @@ class FeedCacheRedisAdapter implements FeedCachePort {
     @Override
     public void fillIfAbsent(long userId, List<PushedPost> entries) {
         CollectionCacheScripts.zsetFillIfAbsent(redisTemplate, RedisKeys.feed(userId),
-                entries.stream().map(e -> new ScoredMember(String.valueOf(e.postId()), e.createdAtEpochMillis())).toList(),
+                entries.stream().map(e -> new ScoredMember(SortableMember.encode(e.postId()), e.createdAtEpochMillis())).toList(),
                 feedCacheProperties.maxSize(),
                 JitteredTtl.of(Duration.ofDays(feedCacheProperties.cacheTtlDays()), 0.1));
     }

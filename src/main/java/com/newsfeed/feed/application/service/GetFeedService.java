@@ -1,5 +1,6 @@
 package com.newsfeed.feed.application.service;
 
+import com.newsfeed.common.pagination.Cursor;
 import com.newsfeed.engagement.application.port.in.GetLikedPostIdsUseCase;
 import com.newsfeed.feed.CelebrityThresholdProperties;
 import com.newsfeed.feed.FeedCacheProperties;
@@ -27,6 +28,10 @@ import java.util.Set;
  */
 @Service
 public class GetFeedService implements GetFeedUseCase {
+
+    /** 최신순. 같은 밀리초면 postId가 큰 쪽이 먼저 — 커서({@link Cursor})와 Redis 정렬이 같은 규칙을 따른다. */
+    private static final Comparator<PostView> NEWEST_FIRST =
+            Comparator.comparing(PostView::createdAt).thenComparingLong(PostView::id).reversed();
 
     private final FeedCachePort feedCachePort;
     private final GetCelebrityFolloweesUseCase getCelebrityFolloweesUseCase;
@@ -62,14 +67,14 @@ public class GetFeedService implements GetFeedUseCase {
     }
 
     @Override
-    public FeedPage get(long userId, Long cursorEpochMillis, int size) {
+    public FeedPage get(long userId, Cursor cursor, int size) {
         List<Long> celebrityIds = getCelebrityFolloweesUseCase.celebrityFolloweeIds(
                 userId, celebrityThresholdProperties.celebrityThreshold());
 
         if (!feedCachePort.exists(userId)) {
             rebuildFeedCache(userId, celebrityIds);
         }
-        List<PushedPost> pushed = feedCachePort.readPushed(userId, cursorEpochMillis, size);
+        List<PushedPost> pushed = feedCachePort.readPushed(userId, cursor, size);
         List<PostView> pushedViews = getPostsByIdsUseCase.list(pushed.stream().map(PushedPost::postId).toList());
 
         List<PostView> celebrityViews = celebrityIds.stream()
@@ -78,7 +83,7 @@ public class GetFeedService implements GetFeedUseCase {
                 // 페이지에서 봤을) 항목은 걸러낸다. 커서보다 오래된 celebrity 과거 이력까지 깊이
                 // 페이지네이션하는 것은 이 캐시(최근 100개)의 범위 밖이라 지원하지 않는다 — 의도적으로
                 // 범위에서 제외한 트레이드오프 (docs/03-detailed-design.md §3.4).
-                .filter(view -> cursorEpochMillis == null || view.createdAt().toEpochMilli() < cursorEpochMillis)
+                .filter(view -> cursor == null || cursor.isFollowedBy(view.createdAt().toEpochMilli(), view.id()))
                 .toList();
 
         // postId 기준 중복 제거: celebrity 판정 시점 차이로 push/pull 양쪽에 같은 포스트가
@@ -88,7 +93,7 @@ public class GetFeedService implements GetFeedUseCase {
         celebrityViews.forEach(view -> merged.putIfAbsent(view.id(), view));
 
         List<PostView> ordered = merged.values().stream()
-                .sorted(Comparator.comparing(PostView::createdAt).reversed())
+                .sorted(NEWEST_FIRST)
                 .limit(size)
                 .toList();
 
@@ -102,8 +107,8 @@ public class GetFeedService implements GetFeedUseCase {
                 .map(view -> toFeedItem(view, authorCache, likedPostIds))
                 .toList();
 
-        Long nextCursor = items.size() == size
-                ? items.get(items.size() - 1).createdAt().toEpochMilli()
+        Cursor nextCursor = items.size() == size
+                ? Cursor.of(items.get(items.size() - 1).createdAt(), items.get(items.size() - 1).postId())
                 : null;
 
         return new FeedPage(items, nextCursor);

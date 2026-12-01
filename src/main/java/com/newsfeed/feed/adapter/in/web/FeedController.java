@@ -1,6 +1,7 @@
 package com.newsfeed.feed.adapter.in.web;
 
 import com.newsfeed.common.auth.CurrentUserId;
+import com.newsfeed.common.pagination.Cursor;
 import com.newsfeed.feed.application.port.in.GetFeedUseCase;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -20,11 +21,11 @@ public class FeedController {
 
     @GetMapping("/api/feed")
     FeedResponse getFeed(@CurrentUserId Long userId,
-                        @RequestParam(required = false) Long cursor,
+                        @RequestParam(required = false) String cursor,
                         @RequestParam(defaultValue = "20") int size) {
-        GetFeedUseCase.FeedPage page = getFeedUseCase.get(userId, cursor, size);
+        GetFeedUseCase.FeedPage page = getFeedUseCase.get(userId, Cursor.decode(cursor), size);
         List<FeedItemResponse> items = page.items().stream().map(FeedItemResponse::of).toList();
-        return new FeedResponse(items, page.nextCursor());
+        return new FeedResponse(items, page.nextCursor() == null ? null : page.nextCursor().encode());
     }
 
     record AuthorResponse(long id, String username, String displayName) {
@@ -41,6 +42,6 @@ public class FeedController {
         }
     }
 
-    record FeedResponse(List<FeedItemResponse> items, Long nextCursor) {
+    record FeedResponse(List<FeedItemResponse> items, String nextCursor) {
     }
 }
