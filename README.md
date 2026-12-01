@@ -131,13 +131,14 @@ curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'    # likeCount=1, replyCount=
 ./gradlew test      # Docker 필요 (Testcontainers가 MySQL·Redis·Kafka를 띄움)
 ```
 
-**94개 테스트, 모두 통과.**
+**101개 테스트, 모두 통과.**
 
 | 종류 | 대상 |
 |------|------|
 | 아키텍처 (ArchUnit) | 계층 방향, domain의 프레임워크 무의존, 컨텍스트 간 `port.in` 외 접근 금지 |
 | 유스케이스 단위 (Mockito) | 팔로우·좋아요의 멱등성과 동시성 경합, 하이브리드 팬아웃 분기, 피드 병합·중복 제거·커서, look-aside 캐시/DB 폴백, 횟수 조립 |
 | E2E (Testcontainers) | 발행 → Kafka → 팬아웃 → 피드 조회 전체 파이프라인, celebrity push 생략 + pull 병합, 좋아요·답글이 횟수와 `likedByMe`에 반영 |
+| 시간·경계 시나리오 | 캐시 TTL 만료 후의 쓰기·재구성(키 삭제로 재현), 같은 밀리초 항목의 페이지 경계(created_at 정렬로 재현) |
 
 ## 케이스 스터디
 
@@ -146,12 +147,13 @@ curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'    # likeCount=1, replyCount=
 | # | 주제 | 발견 경로 | 핵심 |
 |---|------|-----------|------|
 | [01](docs/case-studies/01-collection-cache-partial-regeneration.md) | 만료된 컬렉션 캐시가 1건짜리 목록으로 되살아남 | 셀프 리뷰 → 재현 테스트 | 컬렉션 캐시의 완전성 불변식("추가는 있을 때만, 채우기는 없을 때만·용량만큼"), Lua 원자화, 팬아웃이 활성 사용자에게만 쓰는 부수 효과 |
+| [02](docs/case-studies/02-same-millisecond-pagination.md) | 같은 밀리초에 작성된 글이 페이지 경계에서 사라짐 | 셀프 리뷰 → 재현 테스트 | (작성시각, id) 복합 커서, InnoDB 암묵적 PK와 인덱스 방향, Redis 동점 멤버 사전순 정렬, 캐시 키 버전으로 무중단 포맷 전환 |
 
 ## 개발 중 실제로 겪고 해결한 문제들
 
 | 문제 | 원인 | 해결 |
 |------|------|------|
-| 피드 페이지네이션이 항상 같은 페이지 반환 | cursor(13자리 epoch millis)에서 `1e-6`을 빼는 방식이 `double` 유효자릿수 한계로 반올림되어 "제외"가 무력화 | 정수 score 간격(1)의 절반인 `0.5`로 수정 + 회귀 테스트 |
+| 피드 페이지네이션이 항상 같은 페이지 반환 | cursor(13자리 epoch millis)에서 `1e-6`을 빼는 방식이 `double` 유효자릿수 한계로 반올림되어 "제외"가 무력화 | 정수 score 간격(1)의 절반인 `0.5`로 수정 + 회귀 테스트. 이후 [케이스 02](docs/case-studies/02-same-millisecond-pagination.md)의 복합 커서가 경계를 double 범위로 표현하지 않게 되면서 우회 자체가 사라짐 |
 | Redis 파이프라인 `ClassCastException` | `RedisCallback`에서 커넥션을 `StringRedisConnection`으로 캐스팅 — Actuator 관측 계측이 커넥션을 프록시로 감싸 캐스팅 불가 | 커넥션을 직접 다루지 않는 `SessionCallback` + `RedisOperations`로 교체 |
 | 컨텍스트 경계 누수 | `fanout`이 `user.domain.FollowCounts`를 직접 참조 (port.in 반환 타입도 공개 계약의 일부) | ArchUnit이 검출 → 반환 타입을 `int`/전용 뷰 레코드로 좁힘, 규칙 보강 |
 | 좋아요를 눌러도 횟수가 0 | `Post`에 박제된 횟수가 TTL 1시간짜리 콘텐츠 캐시에 같이 담겨 갱신 안 됨 | 불변 콘텐츠(`Post`)와 가변 횟수(`PostCounts`)를 별도 캐시로 분리 |
