@@ -1,8 +1,8 @@
 package com.newsfeed.user.application.port.out;
 
 /**
- * 소셜 그래프 캐시 (following:{userId}, Redis Set). 책의 5계층 중 "소셜 그래프" 계층.
- * 조회(피드 컨텍스트에서 celebrity 필터링)는 5단계에서 추가된다 — 지금은 무효화만 필요하다.
+ * 팔로잉 목록 캐시 (following:{userId}, Redis Set). 캐시 분류상 멤버십.
+ * 현재는 무효화만 구현되어 있다 — 피드 조회의 celebrity 필터링은 아직 DB 조인으로 처리한다.
  */
 public interface FollowingCachePort {
 

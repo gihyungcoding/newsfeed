@@ -19,7 +19,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * 5단계 push 경로 end-to-end: 팔로우 → 포스트 발행 → (비동기) 팬아웃 → GET /api/feed 조회.
+ * push 경로 end-to-end: 팔로우 → 포스트 발행 → (비동기) 팬아웃 → GET /api/feed 조회.
  * 팬아웃이 Kafka 컨슈머 스레드에서 비동기로 처리되므로, 피드에 반영될 때까지 폴링한다.
  */
 @SpringBootTest

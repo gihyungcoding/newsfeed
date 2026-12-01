@@ -1,7 +1,7 @@
 package com.newsfeed.engagement.application.port.out;
 
 /**
- * 좋아요 행동 캐시 (post-likers:{postId}, Redis Set). 책의 5계층 중 "행동" 계층.
+ * 좋아요한 사용자 캐시 (post-likers:{postId}, Redis Set). 캐시 분류상 멤버십.
  *
  * <p>{@code exists}와 {@code isMember}를 분리한 이유: Redis Set이 비어 있는 것과 캐시 키
  * 자체가 없는 것(TTL 만료 등 콜드 상태)을 구분해야 한다. 후자일 때만 DB로 fallback해야

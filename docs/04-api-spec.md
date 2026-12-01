@@ -156,7 +156,7 @@ X-USER-ID: 2
 ```
 
 - `cursor` 생략 시 최신부터, `nextCursor`가 `null`이면 마지막 페이지
-- 내부 동작: 피드 캐시(push분) + celebrity 포스트(pull분) 병합, 횟수·likedByMe는 행동/횟수 캐시에서 조립 — [03-detailed-design.md](03-detailed-design.md) §3.4
+- 내부 동작: 피드 캐시(push분) + celebrity 포스트(pull분) 병합, 횟수·likedByMe는 카운터·멤버십 캐시에서 조립 — [03-detailed-design.md](03-detailed-design.md) §3.4
 
 ## 4.5 내부 이벤트 (Kafka)
 

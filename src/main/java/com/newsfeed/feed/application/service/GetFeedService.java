@@ -60,8 +60,8 @@ public class GetFeedService implements GetFeedUseCase {
                 .flatMap(id -> getRecentPostsByAuthorUseCase.recent(id, size).stream())
                 // celebrity pull은 "최근 N개"만 가져오므로, 페이지네이션 커서보다 최신인(이미 이전
                 // 페이지에서 봤을) 항목은 걸러낸다. 커서보다 오래된 celebrity 과거 이력까지 깊이
-                // 페이지네이션하는 것은 이 캐시(최근 100개)의 범위 밖이라 지원하지 않는다 — 학습
-                // 프로젝트 범위의 트레이드오프.
+                // 페이지네이션하는 것은 이 캐시(최근 100개)의 범위 밖이라 지원하지 않는다 — 의도적으로
+                // 범위에서 제외한 트레이드오프 (docs/03-detailed-design.md §3.4).
                 .filter(view -> cursorEpochMillis == null || view.createdAt().toEpochMilli() < cursorEpochMillis)
                 .toList();
 

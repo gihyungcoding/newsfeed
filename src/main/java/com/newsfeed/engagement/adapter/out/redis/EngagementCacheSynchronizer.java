@@ -9,7 +9,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionalEventListener;
 
 /**
- * 좋아요/답글 트랜잭션이 커밋된 후에만 행동 캐시를 갱신한다 (user 컨텍스트의
+ * 좋아요/답글 트랜잭션이 커밋된 후에만 post-likers·post-replies 캐시를 갱신한다 (user 컨텍스트의
  * FollowCacheSynchronizer, post 컨텍스트의 PostCacheSynchronizer와 같은 이유).
  */
 @Component

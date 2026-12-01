@@ -7,7 +7,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.HandlerInterceptor;
 
 /**
- * 책의 "웹 서버 - 인증" 역할을 단순화한 것.
+ * API 진입 계층의 인증을 의도적으로 단순화한 것.
  * X-USER-ID 헤더를 신뢰하는 방식이며, 실제 서비스라면 JWT/세션 검증으로 교체한다.
  * 인증 로직이 이 인터셉터 한 곳에 격리되어 있어 교체 비용이 작다. (docs/03-detailed-design.md §3.6)
  *

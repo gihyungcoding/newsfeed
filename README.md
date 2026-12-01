@@ -1,7 +1,7 @@
 # Newsfeed — 대규모 뉴스피드 시스템 설계 & 구현
 
-『가상 면접 사례로 배우는 대규모 시스템 설계 기초』 11장 "뉴스피드 시스템 설계"를 **설계 문서로만 끝내지 않고 실제로 동작하는 백엔드**로 구현한 학습 프로젝트입니다.
-책이 그리는 컴포넌트(웹 서버, 팬아웃 서비스·워커, 메시지 큐, 5계층 캐시)를 Spring Boot · Redis · Kafka · MySQL로 재현했고, **클린 아키텍처 + 바운디드 컨텍스트**로 경계를 나눠 이후 마이크로서비스로 분리할 수 있게 해 두었습니다.
+팔로우 기반 소셜 서비스의 홈 피드를 설계하고, **설계 문서로 끝내지 않고 실제로 동작하는 백엔드로 구현해 검증한** 프로젝트입니다.
+피드 시스템의 핵심 문제인 **팬아웃 전략, 캐시 정합성, 컨텍스트 경계**를 Spring Boot · Redis · Kafka · MySQL로 풀었고, **클린 아키텍처 + 바운디드 컨텍스트**로 경계를 나눠 이후 마이크로서비스로 분리할 수 있게 해 두었습니다.
 
 ## 핵심 아이디어
 
@@ -9,7 +9,7 @@
 |------|------------------|
 | 피드를 언제 만드나? | **하이브리드 팬아웃** — 일반 사용자는 발행 시점에 팔로워 피드 캐시로 push(fanout-on-write), 팔로워가 임계값을 넘는 celebrity는 push를 생략하고 조회 시 pull(fanout-on-read)해 병합 |
 | 발행이 느려지지 않으려면? | 발행 API는 DB 저장 + 이벤트 발행까지만 하고, 팬아웃은 **Kafka 컨슈머(워커)가 비동기**로 처리 (최종적 일관성) |
-| 캐시는 어떻게 쌓나? | 책의 **5계층 전부 구현** — 뉴스피드 / 콘텐츠 / 소셜 그래프 / 행동 / 횟수 |
+| 캐시는 어떻게 나누나? | 담는 대상이 아니라 **변경 특성**으로 나눈다 — 시간순 인덱스 / 불변 엔티티 / 멤버십 / 카운터. 변하는 방식이 다르면 갱신 전략도 달라야 하기 때문 |
 | 캐시가 틀어지면? | DB 행이 원천(source of truth), 캐시와 횟수 컬럼은 파생값 → look-aside 재적재로 **자가 치유** |
 | 경계는 어떻게 지키나? | **ArchUnit 테스트**가 계층 방향과 컨텍스트 간 접근을 빌드 단계에서 강제 |
 
@@ -35,7 +35,7 @@ flowchart LR
     Kafka --> Fanout
 
     User & Post & Engage --> MySQL[(MySQL<br/>원천 데이터)]
-    User & Post & Engage & Fanout & Feed --> Redis[(Redis<br/>5계층 캐시)]
+    User & Post & Engage & Fanout & Feed --> Redis[(Redis<br/>변경 특성별 캐시)]
 ```
 
 ### 컨텍스트와 책임
@@ -164,6 +164,6 @@ curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'    # likeCount=1, replyCount=
 |------|------|
 | [01-requirements](docs/01-requirements.md) | 요구사항, 규모 추정 |
 | [02-high-level-design](docs/02-high-level-design.md) | 개략적 설계, 발행/조회 시퀀스 |
-| [03-detailed-design](docs/03-detailed-design.md) | 팬아웃 전략, 5계층 캐시, 트레이드오프, 구현 확정 사항 |
+| [03-detailed-design](docs/03-detailed-design.md) | 팬아웃 전략, 캐시 분류와 갱신 전략, 트레이드오프, 구현 확정 사항 |
 | [04-api-spec](docs/04-api-spec.md) | REST API · Kafka 이벤트 명세 |
 | [05-msa-roadmap](docs/05-msa-roadmap.md) | 마이크로서비스 분리 로드맵, Outbox 승격 기준 |

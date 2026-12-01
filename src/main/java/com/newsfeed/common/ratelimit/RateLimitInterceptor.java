@@ -12,11 +12,11 @@ import org.springframework.web.servlet.HandlerInterceptor;
 import java.time.Duration;
 
 /**
- * 책의 "웹 서버 - 처리율 제한" 역할. Redis 카운터 기반 고정 윈도(fixed window) 방식.
+ * API 진입 계층의 처리율 제한. Redis 카운터 기반 고정 윈도(fixed window) 방식.
  * 사용자별로 초 단위 윈도 키를 만들어 INCR하고, 한도를 넘으면 429를 반환한다.
  *
  * <p>고정 윈도는 윈도 경계에서 순간적으로 한도의 2배까지 허용될 수 있는 단순한 방식이다.
- * 토큰 버킷 등 정교한 알고리즘(책 4장)은 로드맵으로 남긴다.
+ * 정밀한 제어가 필요해지면 토큰 버킷이나 슬라이딩 윈도로 교체한다.
  */
 @Component
 public class RateLimitInterceptor implements HandlerInterceptor {

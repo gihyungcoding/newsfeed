@@ -22,7 +22,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * 6단계 end-to-end: 좋아요/취소/답글이 실제로 posts.like_count·reply_count(DB)와
+ * 상호작용 end-to-end: 좋아요/취소/답글이 실제로 posts.like_count·reply_count(DB)와
  * cnt:post 캐시(Redis)에 반영되고, 그 결과가 GET /api/feed의 likeCount/replyCount/likedByMe로
  * 이어지는지 확인한다.
  */

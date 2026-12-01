@@ -25,26 +25,24 @@ flowchart LR
         FollowDB[(MySQL<br/>follows)]
     end
 
-    subgraph Cache["Redis 캐시 (5계층)"]
-        FeedCache[① 뉴스피드<br/>feed:userId]
-        ContentCache[② 콘텐츠<br/>post:id · author-posts:id]
-        SocialCache[③ 소셜 그래프<br/>following:userId]
-        ActionCache[④ 행동<br/>post-likers:id · post-replies:id]
-        CountCache[⑤ 횟수<br/>cnt:post:id · cnt:user:id]
+    subgraph Cache["Redis 캐시 (변경 특성별 4종)"]
+        IndexCache[시간순 인덱스<br/>feed:userId · author-posts:id · post-replies:id]
+        EntityCache[불변 엔티티<br/>post:id · user:id]
+        MemberCache[멤버십<br/>post-likers:id · following:userId]
+        CounterCache[카운터<br/>cnt:post:id · cnt:user:id]
     end
 
     Client --> Auth
     Auth --> PostAPI & FeedAPI & EngageAPI
     PostAPI --> PostDB
-    PostAPI --> ContentCache
+    PostAPI --> EntityCache & IndexCache
     PostAPI --> MQ
     MQ --> Worker
     Worker --> FollowDB
-    Worker --> FeedCache
+    Worker --> IndexCache
     EngageAPI --> PostDB
-    EngageAPI --> ActionCache & CountCache
-    FeedAPI --> FeedCache
-    FeedAPI --> ContentCache & SocialCache & ActionCache & CountCache
+    EngageAPI --> MemberCache & IndexCache & CounterCache
+    FeedAPI --> IndexCache & EntityCache & MemberCache & CounterCache
 ```
 
 ## 2.2 피드 발행 흐름 (Fanout-on-Write)
@@ -105,7 +103,7 @@ sequenceDiagram
 - 대부분의 포스트는 이미 캐시에 푸시되어 있어(fanout-on-write) 조회가 빠르다.
 - celebrity 포스트만 조회 시점에 읽어와(fanout-on-read) 병합한다.
 - 피드 캐시에는 **post ID만** 저장한다. 본문/작성자 정보는 별도 캐시에서 조립 → 메모리 절약, 수정 시 정합성 관리 용이.
-- 좋아요/답글 횟수와 likedByMe도 조회 시점에 행동·횟수 캐시에서 조립한다. 좋아요가 눌릴 때마다 팔로워들의 피드 캐시를 갱신할 필요가 없다.
+- 좋아요/답글 횟수와 likedByMe도 조회 시점에 멤버십·카운터 캐시에서 조립한다. 좋아요가 눌릴 때마다 팔로워들의 피드 캐시를 갱신할 필요가 없다.
 
 ## 2.4 저장소 선택
 
@@ -113,8 +111,8 @@ sequenceDiagram
 |--------|--------|------|
 | 포스트, 사용자, 팔로우, 좋아요, 답글 | MySQL | 관계형 데이터, 영속성의 원천(source of truth) |
 | 뉴스피드 (post ID 목록) | Redis Sorted Set | 시간순 정렬 + 범위 조회 + 상한 유지가 자료구조로 자연스럽게 해결됨 |
-| 포스트/사용자 상세, 소셜 그래프, 행동 | Redis (look-aside) | read-heavy 워크로드에서 DB 부하 차단 |
+| 포스트/사용자 상세, 좋아요한 사용자 목록 | Redis (look-aside) | read-heavy 워크로드에서 DB 부하 차단 |
 | 좋아요·답글·팔로어 횟수 | MySQL 비정규화 컬럼 + Redis Hash | `COUNT(*)` 회피. 원천은 행, 컬럼·캐시는 파생값 ([03-detailed-design.md](03-detailed-design.md) §3.2) |
 | 이벤트 스트림 | Kafka | 발행/팬아웃 분리, 컨슈머 수평 확장, 재처리 가능 |
 
-> 책에서는 친구 관계에 그래프 DB를 제안하지만, 이 프로젝트는 1-depth 관계(내 팔로워/팔로잉 목록)만 필요하므로 RDB 테이블로 충분하다. 상세 근거는 [03-detailed-design.md](03-detailed-design.md) 참고.
+> 팔로우 관계는 그래프 DB가 아니라 RDB 테이블에 둔다. 이 시스템이 묻는 질문은 "A의 팔로워 목록", "A가 팔로우하는 사람 중 celebrity" 같은 **1-hop 질의뿐**이고, 둘 다 `follows` 테이블의 복합 인덱스 하나로 해결된다. 친구 추천처럼 다중 hop 탐색이 필요해지면 그때 그래프 저장소를 검토한다 ([03-detailed-design.md](03-detailed-design.md) §3.7).

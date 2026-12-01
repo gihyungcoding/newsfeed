@@ -41,7 +41,7 @@ public class FanoutService implements ProcessPostCreatedUseCase {
     public void handle(long postId, long authorId, Instant createdAt) {
         int followerCount = getFollowCountsUseCase.getFollowerCount(authorId);
         if (followerCount > properties.celebrityThreshold()) {
-            // celebrity: 팬아웃 생략. 팔로워는 조회 시점에 author-posts 캐시를 pull해서 병합한다 (feed 컨텍스트, 5단계)
+            // celebrity: 팬아웃 생략. 팔로워는 조회 시점에 author-posts 캐시를 pull해서 병합한다 (feed 컨텍스트)
             log.debug("celebrity 팬아웃 생략: authorId={}, followerCount={}", authorId, followerCount);
             return;
         }

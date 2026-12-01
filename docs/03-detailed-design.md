@@ -28,21 +28,28 @@
 **celebrity 판정**: 팔로워 수 > 임계값(`newsfeed.fanout.celebrity-threshold`, 기본 1,000 — 로컬 테스트에서 조정 가능한 설정값).
 판정 시점은 **이벤트 소비 시점의 팔로워 수** 기준으로 한다. 판정이 바뀌는 경계 상황(팔로워 수가 임계값을 넘나드는 경우)에서 일부 포스트가 push/pull 양쪽에 걸칠 수 있으므로, 조회 시 병합 단계에서 **postId 기준 중복 제거**를 한다.
 
-## 3.2 캐시 설계 — 책의 5계층 구조
+## 3.2 캐시 설계 — 변경 특성별 분류
 
-책의 뉴스피드 캐시 5계층(뉴스피드, 콘텐츠, 소셜 그래프, 행동, 횟수)을 전부 구현한다.
+캐시를 "무엇을 담느냐"가 아니라 **"어떻게 변하느냐"** 로 나눈다. 변하는 방식이 다르면 갱신·무효화 전략도 달라야 하고, 성격이 다른 값을 한 키에 섞으면 가장 자주 변하는 값 때문에 키 전체가 틀어진다. 실제로 불변인 포스트 본문과 자주 바뀌는 좋아요 횟수를 같은 `post:{id}`에 담았다가, 좋아요 후에도 횟수가 갱신되지 않는 문제를 겪고 둘을 분리했다.
 
-| 계층 | 대상 | Redis 키 | 자료구조 | 정책 |
+| 분류 | 변경 특성 | 갱신 전략 |
+|------|-----------|-----------|
+| **시간순 인덱스** | 앞쪽에 계속 추가되고 오래된 것은 밀려난다 | 쓰기 시점에 push(write-through) + 상한 컷 |
+| **불변 엔티티** | 생성 후 바뀌지 않는다 | look-aside. 무효화가 필요 없다 |
+| **멤버십** | 원소가 추가/제거된다 | 쓰기 시점에 add/remove |
+| **카운터** | 고빈도로 증감한다 | DB 원자 증감 + Redis 증분(키가 있을 때만) |
+
+| 분류 | 대상 | Redis 키 | 자료구조 | 정책 |
 |------|------|----------|----------|------|
-| **뉴스피드** | 뉴스 피드 | `feed:{userId}` | Sorted Set (member=postId, score=작성시각 epoch millis) | 상한 500개 (`ZREMRANGEBYRANK feed:{id} 0 -501`), TTL 30일 (비활성 유저 자연 소멸) |
-| **콘텐츠** | 일반 콘텐츠 | `post:{postId}` | Hash `{authorId, content, createdAt}` | look-aside, TTL 1시간. 발행 후 바뀌지 않는 필드만 담는다 (횟수는 `cnt:post`가 별도로 담당) |
-| | 인기 콘텐츠 | `author-posts:{celebrityId}` | Sorted Set (member=postId, score=작성시각) | celebrity의 최근 포스트 목록. 조회 시 pull 경로가 매번 DB를 치지 않도록 캐시. 발행 시 write-through, TTL 1시간 |
-| | 작성자 프로필 | `user:{userId}` | Hash `{username, displayName, createdAt}` | look-aside, TTL 1시간. 피드 아이템의 작성자 정보 조립에 사용 |
-| **소셜 그래프** | 팔로잉 | `following:{userId}` | Set (userId) | look-aside, TTL 1시간. 피드 조회 시 celebrity 필터링에 사용 |
+| **시간순 인덱스** | 뉴스피드 | `feed:{userId}` | Sorted Set (member=postId, score=작성시각 epoch millis) | 팬아웃 워커가 push. 상한 500개 (`ZREMRANGEBYRANK feed:{id} 0 -501`), TTL 30일 (비활성 유저 자연 소멸) |
+| | 작성자별 최근 포스트 | `author-posts:{authorId}` | Sorted Set (member=postId, score=작성시각) | celebrity pull 경로가 매번 DB를 치지 않도록 발행 시 write-through. 상한 100개, TTL 1시간 |
+| | 포스트별 최근 답글 | `post-replies:{postId}` | Sorted Set (member=replyId, score=작성시각) | 답글 작성 시 write-through. 상한 100개, TTL 1시간 |
+| **불변 엔티티** | 포스트 본문 | `post:{postId}` | Hash `{authorId, content, createdAt}` | look-aside, TTL 1시간. 횟수는 담지 않는다 (`cnt:post`가 담당) |
+| | 작성자 프로필 | `user:{userId}` | Hash `{username, displayName, createdAt}` | look-aside, TTL 1시간. 프로필 수정 API가 없어 사실상 불변 |
+| **멤버십** | 팔로잉 | `following:{userId}` | Set (userId) | look-aside, TTL 1시간. 피드 조회 시 celebrity 필터링에 사용 |
 | | 팔로어 | (캐시 안 함 — DB 배치 조회) | — | 팬아웃 워커는 이벤트당 1회, 페이지 단위로 DB에서 직접 읽는다. 반복 조회가 아니라 캐시 실익이 낮음 |
-| **행동** | 좋아요 | `post-likers:{postId}` | Set (userId) | look-aside, TTL 1시간. "내가 좋아요 했는지(likedByMe)" 판정 |
-| | 답글 | `post-replies:{postId}` | Sorted Set (member=replyId, score=작성시각) | 최근 답글 ID 목록, look-aside, TTL 1시간 |
-| **횟수** | 좋아요·답글 횟수 | `cnt:post:{postId}` | Hash `{likes, replies}` | look-aside + 쓰기 시 `HINCRBY` 증분, TTL 1시간 |
+| | 좋아요한 사용자 | `post-likers:{postId}` | Set (userId) | 좋아요/취소 시 add/remove, TTL 1시간. "내가 좋아요 했는지(likedByMe)" 판정 |
+| **카운터** | 좋아요·답글 횟수 | `cnt:post:{postId}` | Hash `{likes, replies}` | look-aside + 쓰기 시 `HINCRBY` 증분, TTL 1시간 |
 | | 팔로어·팔로잉 횟수 | `cnt:user:{userId}` | Hash `{followers, following}` | look-aside + `HINCRBY` 증분. **celebrity 판정에 사용** (매번 `COUNT` 쿼리 방지) |
 
 ### look-aside(cache-aside) 패턴
@@ -85,7 +92,7 @@ Redis 증분이 유실돼도(TTL 만료, 장애) 다음 miss 때 DB 컬럼값으
 ```
 
 **설계 결정**
-- **페이지 단위 배치 조회**: 팔로워 5,000명을 한 번에 메모리에 올리지 않는다. 실제 대규모라면 팔로워 범위별로 메시지를 쪼개 여러 워커에 분산한다(로드맵에 기록).
+- **페이지 단위 배치 조회**: 팔로워 목록을 한 번에 메모리에 올리지 않는다. 실제 대규모라면 팔로워 범위별로 메시지를 쪼개 여러 워커에 분산한다(로드맵에 기록).
 - **Redis pipeline**: 팔로워 1,000명 = 3,000개 명령을 왕복 1번으로 처리.
 - **멱등성**: `ZADD`는 같은 (postId) 재추가 시 score만 갱신되므로, Kafka 재전달(at-least-once)이 발생해도 피드가 중복되지 않는다.
 - **컨슈머 그룹**: 파티션 키를 authorId로 잡아 동일 작성자의 이벤트 순서를 보장하면서 워커를 수평 확장할 수 있다.
@@ -100,12 +107,12 @@ GET /api/feed?cursor={epochMillis}&size=20
 3. 각 celebrity의 최근 포스트를 pull (작성자별 포스트 캐시/DB)
 4. 1 + 3을 createdAt 역순으로 병합, postId 중복 제거, size개 절단
 5. postId → post 캐시(miss 시 DB) 조립, authorId → user 캐시 조립
-6. postId → 횟수 캐시(`cnt:post:{id}`)에서 likeCount/replyCount, 행동 캐시(`post-likers:{id}`)에서 likedByMe 조립
+6. postId → 카운터 캐시(`cnt:post:{id}`)에서 likeCount/replyCount, 멤버십 캐시(`post-likers:{id}`)에서 likedByMe 조립
 7. 응답: items[] + nextCursor(마지막 아이템의 createdAt)
 ```
 
 - **커서 기반 페이지네이션**: offset 방식은 새 포스트 유입 시 중복/누락이 생기므로 시각 기반 커서를 쓴다.
-- 2단계의 celebrity 목록은 자주 바뀌지 않으므로 추후 캐시 대상(로드맵).
+- 위 2번의 celebrity 목록 조회는 피드 요청마다 실행되지만 결과는 자주 바뀌지 않으므로 캐시 대상이다.
 
 ### 구현에서 확정된 세부 사항과 알려진 한계
 
@@ -130,7 +137,7 @@ GET /api/feed?cursor={epochMillis}&size=20
 2. 커밋 후 Redis: ZADD post-replies:{postId}, HINCRBY cnt:post:{postId} replies 1, 답글 캐시 적재
 ```
 
-- 좋아요/답글은 **팬아웃하지 않는다.** 피드 캐시에는 postId만 있고, 횟수·likedByMe는 조회 시점에 행동/횟수 캐시에서 조립하므로 포스트를 받은 5,000명의 피드를 갱신할 필요가 없다.
+- 좋아요/답글은 **팬아웃하지 않는다.** 피드 캐시에는 postId만 있고, 횟수·likedByMe는 조회 시점에 멤버십/카운터 캐시에서 조립하므로 포스트를 받은 수천 명의 피드를 갱신할 필요가 없다.
 - Redis 갱신은 커밋 후(after-commit)에 수행한다. 롤백된 트랜잭션이 캐시를 오염시키지 않게 하기 위함이며, 캐시 갱신 실패는 무시해도 §3.2의 자가 치유(look-aside 재적재)로 복구된다.
 
 ### 컨텍스트 경계: engagement는 post의 데이터를 직접 건드리지 않는다
@@ -141,18 +148,18 @@ GET /api/feed?cursor={epochMillis}&size=20
 
 ## 3.6 웹 서버 계층: 인증과 처리율 제한
 
-책의 웹 서버 역할(인증, rate limiting)을 단순화해 구현한다.
+API 진입 계층의 인증과 처리율 제한은 의도적으로 단순하게 두고, 교체 지점을 한 곳에 격리한다.
 
-- **인증**: `X-USER-ID` 헤더를 신뢰하는 방식. 실제 서비스라면 JWT/세션이지만, 이 프로젝트의 학습 주제(피드 아키텍처)가 아니므로 인터셉터에서 헤더 → 사용자 검증만 수행한다. 인증 로직이 인터셉터 한 곳에 격리되어 있어 추후 JWT로 교체가 쉽다.
-- **처리율 제한**: Redis `INCR` + `EXPIRE` 기반 고정 윈도 카운터 (`ratelimit:{userId}:{window}`). 사용자당 초당 N회 제한. (책 4장의 토큰 버킷 등 정교한 알고리즘은 로드맵.)
+- **인증**: `X-USER-ID` 헤더를 신뢰하는 방식. 실제 서비스라면 JWT/세션이지만, 이 프로젝트가 검증하려는 대상(피드 아키텍처)이 아니므로 인터셉터에서 헤더 파싱만 수행한다. 인증 로직이 인터셉터 한 곳에 격리되어 있어 JWT로의 교체가 그 클래스 안에서 끝난다.
+- **처리율 제한**: Redis `INCR` + `EXPIRE` 기반 고정 윈도 카운터 (`ratelimit:{userId}:{window}`). 사용자당 초당 N회 제한. 윈도 경계에서 순간적으로 한도의 2배까지 허용되는 한계가 있어, 정밀한 제어가 필요해지면 토큰 버킷이나 슬라이딩 윈도로 교체한다.
 
 ## 3.7 주요 트레이드오프 기록
 
 | 결정 | 대안 | 선택 이유 |
 |------|------|-----------|
-| 팔로우 관계를 MySQL 테이블로 | 그래프 DB (책의 제안) | 필요한 질의가 1-depth(팔로워/팔로잉 목록)뿐. 친구 추천 같은 다중 hop 탐색이 생기면 그래프 DB 도입 검토 |
-| 단일 애플리케이션 + 바운디드 컨텍스트 | 처음부터 마이크로서비스 | 학습 단계에서 운영 복잡도 최소화. 컨텍스트 간 통신을 포트/이벤트로 강제해 추출 비용을 낮춰 둠 ([05-msa-roadmap.md](05-msa-roadmap.md)) |
-| Kafka | RabbitMQ, Redis Streams | 파티션 기반 순서 보장 + 컨슈머 그룹 확장 모델이 팬아웃 워커 구조와 잘 맞음. 실무 채택률도 높아 포트폴리오 가치 |
+| 팔로우 관계를 MySQL 테이블로 | 그래프 DB | 필요한 질의가 1-hop(팔로워/팔로잉 목록, 팔로잉 중 celebrity)뿐이고 복합 인덱스로 해결된다. 친구 추천 같은 다중 hop 탐색이 생기면 그래프 저장소 도입 검토 |
+| 단일 애플리케이션 + 바운디드 컨텍스트 | 처음부터 마이크로서비스 | 경계가 검증되기 전에 분산 비용(네트워크 호출, 분산 트랜잭션, 배포·관측)을 지지 않는다. 잘못 그은 서비스 경계는 분산 모놀리스가 된다. 대신 컨텍스트 간 통신을 포트/이벤트로 강제해 추출 비용을 낮춰 둠 ([05-msa-roadmap.md](05-msa-roadmap.md)) |
+| Kafka | RabbitMQ, Redis Streams | ① authorId 파티션 키로 작성자별 순서 보장 ② 컨슈머 그룹으로 팬아웃 워커를 파티션 수만큼 수평 확장 ③ 이벤트가 소비 후에도 보존되어 오프셋을 되감아 재처리 가능 — 팬아웃 버그를 고친 뒤 과거 이벤트로 피드를 다시 채울 수 있다 |
 | 피드 캐시에 postId만 저장 | 포스트 전체 저장 | 메모리 절약, 포스트 데이터 단일 원천 유지 |
 | 최종적 일관성 허용 | 동기 팬아웃 | 발행 지연을 팔로워 수와 무관하게 유지. 피드 노출의 초 단위 지연은 제품 특성상 허용 |
 | 횟수를 DB 컬럼 + Redis 이중 비정규화 | 매번 `COUNT(*)` | read-heavy 시스템에서 COUNT는 비싸다. 원천은 행(row)으로 유지하고 컬럼·캐시는 파생값으로 취급해 오차 자가 치유 |

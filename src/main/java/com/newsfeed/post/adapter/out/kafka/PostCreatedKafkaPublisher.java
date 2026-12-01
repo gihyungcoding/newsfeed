@@ -14,7 +14,7 @@ import tools.jackson.databind.ObjectMapper;
  * 트랜잭션 커밋 후 post-created 이벤트를 Kafka로 발행한다 (팬아웃 트리거).
  *
  * <p>이 발행이 실패하면(브로커 장애, 프로세스 종료 등) 해당 포스트는 어떤 팔로워에게도
- * 팬아웃되지 않는다 — 지금은 학습 프로젝트 규모에서 이 위험을 감수하고, 실무 승격
+ * 팬아웃되지 않는다 — 현재 트래픽 규모에서는 이 위험을 감수하고, Outbox로 전환할
  * 기준은 docs/05-msa-roadmap.md의 "Transactional Outbox 패턴 승격 기준"에 기록해 두었다.
  */
 @Component

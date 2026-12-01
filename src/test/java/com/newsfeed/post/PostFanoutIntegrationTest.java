@@ -22,7 +22,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * 4단계 핵심 파이프라인의 end-to-end 검증: 포스트 발행 → post-created Kafka 이벤트 →
+ * 발행 파이프라인의 end-to-end 검증: 포스트 발행 → post-created Kafka 이벤트 →
  * 팬아웃 워커 소비 → 팔로워의 feed:{followerId} Redis 캐시에 postId가 나타나는지 확인한다.
  *
  * <p>Kafka 소비는 별도 스레드에서 비동기로 일어나므로, 응답이 200이어도 팬아웃이 아직

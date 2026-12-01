@@ -5,7 +5,7 @@ import com.newsfeed.user.domain.FollowCounts;
 import java.util.Optional;
 
 /**
- * 횟수 캐시 (cnt:user:{id}, Redis Hash). 책의 5계층 중 "횟수" 계층.
+ * 팔로우 횟수 캐시 (cnt:user:{id}, Redis Hash). 캐시 분류상 카운터.
  * celebrity 판정(팔로워 수 임계값 비교)에도 사용된다.
  */
 public interface UserCountCachePort {

@@ -25,7 +25,7 @@ public final class RedisKeys {
         return "cnt:user:" + userId;
     }
 
-    /** 소셜 그래프 캐시: 팔로잉 목록 (Set). */
+    /** 팔로잉 목록 캐시 (Set). */
     public static String following(long userId) {
         return "following:" + userId;
     }

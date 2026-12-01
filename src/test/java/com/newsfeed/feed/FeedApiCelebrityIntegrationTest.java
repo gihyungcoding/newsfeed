@@ -20,7 +20,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /**
  * celebrity-threshold=0으로 "모든 작성자가 celebrity"인 상황을 만든다. 팬아웃(push)은
  * 생략되지만, GET /api/feed는 author-posts 캐시를 pull해 여전히 포스트를 보여줘야 한다 —
- * 이게 하이브리드 팬아웃의 핵심(§3.1, §3.4)이고, PostFanoutCelebrityIntegrationTest(4단계)가
+ * 이게 하이브리드 팬아웃의 핵심(§3.1, §3.4)이고, PostFanoutCelebrityIntegrationTest가
  * "push되지 않음"을 확인했다면 이 테스트는 "그래도 조회는 된다"를 확인한다.
  */
 @SpringBootTest
