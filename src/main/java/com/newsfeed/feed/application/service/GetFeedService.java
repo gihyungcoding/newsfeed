@@ -11,16 +11,19 @@ import com.newsfeed.post.application.port.in.GetPostsByIdsUseCase;
 import com.newsfeed.post.application.port.in.GetPostsByIdsUseCase.PostView;
 import com.newsfeed.post.application.port.in.GetRecentPostRefsByAuthorsUseCase;
 import com.newsfeed.post.application.port.in.GetRecentPostsByAuthorUseCase;
+import com.newsfeed.post.application.port.in.PostRef;
 import com.newsfeed.user.application.port.in.GetCelebrityFolloweesUseCase;
 import com.newsfeed.user.application.port.in.GetFollowingIdsUseCase;
 import com.newsfeed.user.application.port.in.GetUserSummaryUseCase;
 import org.springframework.stereotype.Service;
 
+import java.time.Instant;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * 하이브리드 뉴스피드 조회 (docs/03-detailed-design.md §3.4).
@@ -30,8 +33,8 @@ import java.util.Set;
 public class GetFeedService implements GetFeedUseCase {
 
     /** 최신순. 같은 밀리초면 postId가 큰 쪽이 먼저 — 커서({@link Cursor})와 Redis 정렬이 같은 규칙을 따른다. */
-    private static final Comparator<PostView> NEWEST_FIRST =
-            Comparator.comparing(PostView::createdAt).thenComparingLong(PostView::id).reversed();
+    private static final Comparator<PostRef> NEWEST_FIRST =
+            Comparator.comparingLong(PostRef::createdAtEpochMillis).thenComparingLong(PostRef::postId).reversed();
 
     private final FeedCachePort feedCachePort;
     private final GetCelebrityFolloweesUseCase getCelebrityFolloweesUseCase;
@@ -74,41 +77,49 @@ public class GetFeedService implements GetFeedUseCase {
         if (!feedCachePort.exists(userId)) {
             rebuildFeedCache(userId, celebrityIds);
         }
-        List<PushedPost> pushed = feedCachePort.readPushed(userId, cursor, size);
-        List<PostView> pushedViews = getPostsByIdsUseCase.list(pushed.stream().map(PushedPost::postId).toList());
 
-        List<PostView> celebrityViews = celebrityIds.stream()
+        // 1) 참조(postId, 작성시각)만으로 이 페이지에 실릴 글을 먼저 정한다. push분 size개와
+        //    celebrity마다 size개를 모두 본문까지 읽으면, 버려질 글까지 조회하게 된다.
+        List<PostRef> pushed = feedCachePort.readPushed(userId, cursor, size).stream()
+                .map(p -> new PostRef(p.postId(), p.createdAtEpochMillis()))
+                .toList();
+        List<PostRef> celebrity = celebrityIds.stream()
                 .flatMap(id -> getRecentPostsByAuthorUseCase.recent(id, size).stream())
                 // celebrity pull은 "최근 N개"만 가져오므로, 페이지네이션 커서보다 최신인(이미 이전
                 // 페이지에서 봤을) 항목은 걸러낸다. 커서보다 오래된 celebrity 과거 이력까지 깊이
                 // 페이지네이션하는 것은 이 캐시(최근 100개)의 범위 밖이라 지원하지 않는다 — 의도적으로
                 // 범위에서 제외한 트레이드오프 (docs/03-detailed-design.md §3.4).
-                .filter(view -> cursor == null || cursor.isFollowedBy(view.createdAt().toEpochMilli(), view.id()))
+                .filter(ref -> cursor == null || cursor.isFollowedBy(ref.createdAtEpochMillis(), ref.postId()))
                 .toList();
 
         // postId 기준 중복 제거: celebrity 판정 시점 차이로 push/pull 양쪽에 같은 포스트가
         // 걸칠 수 있다 (docs §3.1) — push분을 우선한다.
-        Map<Long, PostView> merged = new HashMap<>();
-        pushedViews.forEach(view -> merged.put(view.id(), view));
-        celebrityViews.forEach(view -> merged.putIfAbsent(view.id(), view));
+        Map<Long, PostRef> merged = new HashMap<>();
+        pushed.forEach(ref -> merged.put(ref.postId(), ref));
+        celebrity.forEach(ref -> merged.putIfAbsent(ref.postId(), ref));
 
-        List<PostView> ordered = merged.values().stream()
+        List<PostRef> page = merged.values().stream()
                 .sorted(NEWEST_FIRST)
                 .limit(size)
                 .toList();
 
-        // 이 페이지에 실릴 postId 전체를 한 번에 넘겨 좋아요 여부를 배치로 조회한다
-        // (아이템별로 호출하면 N번의 캐시/DB 왕복이 생긴다)
-        Set<Long> likedPostIds = getLikedPostIdsUseCase.likedPostIds(
-                ordered.stream().map(PostView::id).toList(), userId);
+        // 2) 확정된 글만 본문·작성자·좋아요 여부를 채운다 — 종류별로 한 번씩 묶어서 조회한다.
+        List<Long> pageIds = page.stream().map(PostRef::postId).toList();
+        List<PostView> views = getPostsByIdsUseCase.list(pageIds);
+        Set<Long> likedPostIds = getLikedPostIdsUseCase.likedPostIds(pageIds, userId);
+        Map<Long, GetUserSummaryUseCase.UserSummary> authors = getUserSummaryUseCase.getSummaries(
+                views.stream().map(PostView::authorId).collect(Collectors.toSet()));
 
-        Map<Long, GetUserSummaryUseCase.UserSummary> authorCache = new HashMap<>();
-        List<FeedItem> items = ordered.stream()
-                .map(view -> toFeedItem(view, authorCache, likedPostIds))
+        List<FeedItem> items = views.stream()
+                .filter(view -> authors.containsKey(view.authorId()))
+                .map(view -> toFeedItem(view, authors.get(view.authorId()), likedPostIds))
                 .toList();
 
-        Cursor nextCursor = items.size() == size
-                ? Cursor.of(items.get(items.size() - 1).createdAt(), items.get(items.size() - 1).postId())
+        // 커서는 정렬에 쓴 참조에서 만든다. 본문 조회 사이에 글이 지워져 items가 줄어도
+        // 다음 페이지가 같은 지점에서 이어진다.
+        PostRef last = page.isEmpty() ? null : page.get(page.size() - 1);
+        Cursor nextCursor = page.size() == size
+                ? Cursor.of(Instant.ofEpochMilli(last.createdAtEpochMillis()), last.postId())
                 : null;
 
         return new FeedPage(items, nextCursor);
@@ -137,11 +148,7 @@ public class GetFeedService implements GetFeedUseCase {
         feedCachePort.fillIfAbsent(userId, entries);
     }
 
-    private FeedItem toFeedItem(PostView view, Map<Long, GetUserSummaryUseCase.UserSummary> authorCache,
-                                Set<Long> likedPostIds) {
-        // 같은 작성자의 포스트가 여러 개일 수 있어(특히 celebrity), 요청 하나 안에서는 캐싱해 중복 조회를 줄인다
-        GetUserSummaryUseCase.UserSummary summary = authorCache.computeIfAbsent(
-                view.authorId(), getUserSummaryUseCase::getSummary);
+    private FeedItem toFeedItem(PostView view, GetUserSummaryUseCase.UserSummary summary, Set<Long> likedPostIds) {
         AuthorInfo author = new AuthorInfo(summary.id(), summary.username(), summary.displayName());
         return new FeedItem(view.id(), view.content(), view.createdAt(), author,
                 view.likeCount(), view.replyCount(), likedPostIds.contains(view.id()));

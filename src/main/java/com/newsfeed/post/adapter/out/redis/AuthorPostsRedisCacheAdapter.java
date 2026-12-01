@@ -7,6 +7,7 @@ import com.newsfeed.common.cache.RedisKeys;
 import com.newsfeed.common.cache.SortableMember;
 import com.newsfeed.post.application.port.out.AuthorPostsCachePort;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ZSetOperations;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
@@ -39,12 +40,16 @@ class AuthorPostsRedisCacheAdapter implements AuthorPostsCachePort {
     }
 
     @Override
-    public List<Long> recentPostIds(long authorId, int limit) {
-        // rank 기준 상위 limit개(= score, 즉 작성시각이 가장 큰 쪽) — 순서는 호출자가 병합 시 다시 정렬한다
-        Set<String> members = redisTemplate.opsForZSet().reverseRange(RedisKeys.authorPosts(authorId), 0, limit - 1);
-        if (members == null) {
+    public List<Entry> recentEntries(long authorId, int limit) {
+        // rank 기준 상위 limit개(= score, 즉 작성시각이 가장 큰 쪽). score(작성시각)를 함께 돌려줘서
+        // 호출자가 본문을 읽지 않고도 정렬·병합할 수 있게 한다. 순서는 호출자가 병합 시 다시 정렬한다.
+        Set<ZSetOperations.TypedTuple<String>> tuples =
+                redisTemplate.opsForZSet().reverseRangeWithScores(RedisKeys.authorPosts(authorId), 0, limit - 1);
+        if (tuples == null) {
             return List.of();
         }
-        return members.stream().map(SortableMember::decode).toList();
+        return tuples.stream()
+                .map(t -> new Entry(SortableMember.decode(t.getValue()), t.getScore().longValue()))
+                .toList();
     }
 }

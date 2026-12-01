@@ -3,6 +3,10 @@ package com.newsfeed.engagement.adapter.out.persistence;
 import com.newsfeed.engagement.application.port.out.LikeRepositoryPort;
 import org.springframework.stereotype.Component;
 
+import java.util.Collection;
+import java.util.HashSet;
+import java.util.Set;
+
 @Component
 class LikePersistenceAdapter implements LikeRepositoryPort {
 
@@ -15,6 +19,14 @@ class LikePersistenceAdapter implements LikeRepositoryPort {
     @Override
     public boolean exists(long postId, long userId) {
         return likeJpaRepository.existsById_PostIdAndId_UserId(postId, userId);
+    }
+
+    @Override
+    public Set<Long> findLikedPostIds(long userId, Collection<Long> postIds) {
+        if (postIds.isEmpty()) {
+            return Set.of();
+        }
+        return new HashSet<>(likeJpaRepository.findLikedPostIds(userId, postIds));
     }
 
     @Override

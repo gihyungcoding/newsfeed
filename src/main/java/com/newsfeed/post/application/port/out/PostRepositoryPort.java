@@ -6,6 +6,7 @@ import com.newsfeed.post.domain.PostCounts;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 public interface PostRepositoryPort {
@@ -23,7 +24,8 @@ public interface PostRepositoryPort {
     /** 캐시 miss로 남은 ID들만 한 번의 IN 쿼리로 조회한다 (건별 findById 반복을 피한다). */
     List<Post> findAllByIds(List<Long> postIds);
 
-    Optional<PostCounts> findCounts(long postId);
+    /** 여러 포스트의 횟수를 한 번의 IN 쿼리로 조회한다. 없는 id는 결과 Map에 없다. */
+    Map<Long, PostCounts> findCountsByIds(List<Long> postIds);
 
     /** posts.like_count를 원자적으로 증감한다 (UPDATE ... SET x = x + delta). */
     void incrementLikeCount(long postId, int delta);

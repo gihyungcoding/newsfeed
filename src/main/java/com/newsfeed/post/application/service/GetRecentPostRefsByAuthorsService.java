@@ -1,6 +1,7 @@
 package com.newsfeed.post.application.service;
 
 import com.newsfeed.post.application.port.in.GetRecentPostRefsByAuthorsUseCase;
+import com.newsfeed.post.application.port.in.PostRef;
 import com.newsfeed.post.application.port.out.PostRepositoryPort;
 import org.springframework.stereotype.Service;
 

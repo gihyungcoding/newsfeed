@@ -8,7 +8,9 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 @Component
 class PostPersistenceAdapter implements PostRepositoryPort {
@@ -50,9 +52,10 @@ class PostPersistenceAdapter implements PostRepositoryPort {
     }
 
     @Override
-    public Optional<PostCounts> findCounts(long postId) {
-        return postJpaRepository.findById(postId)
-                .map(e -> new PostCounts(e.getLikeCount(), e.getReplyCount()));
+    public Map<Long, PostCounts> findCountsByIds(List<Long> postIds) {
+        return postJpaRepository.findAllById(postIds).stream()
+                .collect(Collectors.toMap(PostJpaEntity::getId,
+                        e -> new PostCounts(e.getLikeCount(), e.getReplyCount())));
     }
 
     @Override

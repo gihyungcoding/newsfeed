@@ -10,7 +10,4 @@ import java.util.List;
 public interface GetRecentPostRefsByAuthorsUseCase {
 
     List<PostRef> recentByAuthors(List<Long> authorIds, int limit);
-
-    record PostRef(long postId, long createdAtEpochMillis) {
-    }
 }

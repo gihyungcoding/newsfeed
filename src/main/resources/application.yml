@@ -16,6 +16,15 @@ spring:
     redis:
       host: localhost
       port: 6379
+      # 일반 명령은 Lettuce 공유 커넥션 하나로 다중화되지만, 파이프라인은 전용 커넥션이 필요하다.
+      # 풀이 없으면 파이프라인 호출마다 TCP 연결을 새로 열고 닫는다 — 부하 테스트에서 연결 생성이
+      # 몰려 실패했다 (docs/case-studies/03). max-wait를 둬서 풀이 마르면 무한 대기 대신 빨리 실패한다.
+      lettuce:
+        pool:
+          max-active: 32
+          max-idle: 32
+          min-idle: 4
+          max-wait: 200ms
 
   kafka:
     bootstrap-servers: localhost:9092

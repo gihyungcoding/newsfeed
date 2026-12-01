@@ -1,5 +1,8 @@
 package com.newsfeed.user.application.port.in;
 
+import java.util.Collection;
+import java.util.Map;
+
 /**
  * 다른 컨텍스트(feed)가 피드 아이템의 작성자 정보를 조립할 때 쓰는 좁은 유스케이스.
  *
@@ -10,6 +13,12 @@ package com.newsfeed.user.application.port.in;
 public interface GetUserSummaryUseCase {
 
     UserSummary getSummary(long userId);
+
+    /**
+     * 여러 사용자의 요약을 한 번에 조회한다 (피드 한 페이지의 작성자들). 존재하지 않는 id는 결과에서
+     * 빠진다 — 단건 조회처럼 404로 실패시키면 탈퇴한 작성자 한 명 때문에 피드 전체가 깨진다.
+     */
+    Map<Long, UserSummary> getSummaries(Collection<Long> userIds);
 
     record UserSummary(long id, String username, String displayName) {
     }

@@ -1,5 +1,6 @@
 package com.newsfeed.post.adapter.out.redis;
 
+import com.newsfeed.common.cache.HashBatch;
 import com.newsfeed.common.cache.JitteredTtl;
 import com.newsfeed.common.cache.RedisKeys;
 import com.newsfeed.post.application.port.out.PostCountCachePort;
@@ -8,8 +9,11 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 
 /** 횟수 캐시 (cnt:post:{id}, Hash {likes, replies}). user 컨텍스트의 UserCountRedisCacheAdapter와 같은 패턴. */
 @Component
@@ -24,23 +28,28 @@ class PostCountRedisCacheAdapter implements PostCountCachePort {
     }
 
     @Override
-    public Optional<PostCounts> find(long postId) {
-        Map<Object, Object> entries = redisTemplate.opsForHash().entries(RedisKeys.postCounts(postId));
-        if (entries.isEmpty()) {
-            return Optional.empty();
+    public Map<Long, PostCounts> findAll(Collection<Long> postIds) {
+        List<Long> ids = List.copyOf(postIds);
+        List<Map<Object, Object>> hashes = HashBatch.getAll(redisTemplate, ids.stream().map(RedisKeys::postCounts).toList());
+        Map<Long, PostCounts> found = new HashMap<>();
+        for (int i = 0; i < ids.size(); i++) {
+            Map<Object, Object> fields = hashes.get(i);
+            if (!fields.isEmpty()) {
+                found.put(ids.get(i), new PostCounts(
+                        Integer.parseInt((String) fields.get("likes")),
+                        Integer.parseInt((String) fields.get("replies"))));
+            }
         }
-        return Optional.of(new PostCounts(
-                Integer.parseInt((String) entries.get("likes")),
-                Integer.parseInt((String) entries.get("replies"))));
+        return found;
     }
 
     @Override
-    public void save(long postId, PostCounts counts) {
-        String key = RedisKeys.postCounts(postId);
-        redisTemplate.opsForHash().putAll(key, Map.of(
-                "likes", String.valueOf(counts.likeCount()),
-                "replies", String.valueOf(counts.replyCount())));
-        redisTemplate.expire(key, JitteredTtl.of(BASE_TTL, 0.1));
+    public void saveAll(Map<Long, PostCounts> counts) {
+        Map<String, Map<String, String>> entries = new LinkedHashMap<>();
+        counts.forEach((postId, c) -> entries.put(RedisKeys.postCounts(postId), Map.of(
+                "likes", String.valueOf(c.likeCount()),
+                "replies", String.valueOf(c.replyCount()))));
+        HashBatch.putAll(redisTemplate, entries, () -> JitteredTtl.of(BASE_TTL, 0.1));
     }
 
     @Override

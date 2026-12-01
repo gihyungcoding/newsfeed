@@ -8,7 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 컬렉션형 캐시(Set / Sorted Set)의 완전성 규칙을 원자적으로 지키는 Lua 스크립트 모음.
+ * 컬렉션형 캐시(Sorted Set)의 완전성 규칙을 원자적으로 지키는 Lua 스크립트 모음.
  *
  * <p>규칙: <b>추가는 키가 있을 때만, 채우기는 키가 없을 때만.</b>
  * 컬렉션 캐시는 "있으면 완전한 목록"이어야 읽는 쪽이 믿을 수 있다. 만료된 뒤의 쓰기가 키를
@@ -50,14 +50,6 @@ public final class CollectionCacheScripts {
             return 1
             """, Long.class);
 
-    /** KEYS: 대상 키 / ARGV: member, TTL(ms). 키가 있을 때만 추가한다. */
-    private static final RedisScript<Long> SET_ADD_IF_PRESENT = RedisScript.of("""
-            if redis.call('EXISTS', KEYS[1]) == 0 then return 0 end
-            redis.call('SADD', KEYS[1], ARGV[1])
-            redis.call('PEXPIRE', KEYS[1], ARGV[2])
-            return 1
-            """, Long.class);
-
     public record ScoredMember(String member, long score) {
     }
 
@@ -87,11 +79,5 @@ public final class CollectionCacheScripts {
         }
         Long filled = redisTemplate.execute(ZSET_FILL_IF_ABSENT, List.of(key), args.toArray());
         return filled != null && filled == 1;
-    }
-
-    /** Set이 있을 때만 member를 추가한다. */
-    public static boolean setAddIfPresent(StringRedisTemplate redisTemplate, String key, String member, Duration ttl) {
-        Long added = redisTemplate.execute(SET_ADD_IF_PRESENT, List.of(key), member, String.valueOf(ttl.toMillis()));
-        return added != null && added == 1;
     }
 }

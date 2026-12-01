@@ -3,12 +3,10 @@ package com.newsfeed.cache;
 import com.newsfeed.TestcontainersConfiguration;
 import com.newsfeed.common.cache.RedisKeys;
 import com.newsfeed.engagement.application.port.in.CreateReplyUseCase;
-import com.newsfeed.engagement.application.port.in.GetLikedPostIdsUseCase;
 import com.newsfeed.engagement.application.port.in.GetRepliesUseCase;
-import com.newsfeed.engagement.application.port.in.LikePostUseCase;
 import com.newsfeed.fanout.application.port.in.ProcessPostCreatedUseCase;
-import com.newsfeed.post.application.port.in.GetPostsByIdsUseCase.PostView;
 import com.newsfeed.post.application.port.in.GetRecentPostsByAuthorUseCase;
+import com.newsfeed.post.application.port.in.PostRef;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -29,7 +27,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * 컬렉션형 캐시(Set / Sorted Set)가 "완전한 목록"이라고 믿어도 되는 상태인지 검증한다.
+ * 컬렉션형 캐시(Sorted Set)가 "완전한 목록"이라고 믿어도 되는 상태인지 검증한다.
  *
  * <p>카운터 캐시는 "키가 있을 때만 증분"해서, 만료 후의 쓰기가 틀린 값을 만들지 않는다.
  * 컬렉션 캐시도 같은 보장이 필요하다 — 만료된 뒤 첫 쓰기가 원소 1개짜리 키를 새로 만들면,
@@ -47,10 +45,6 @@ class CollectionCacheExpiryIntegrationTest {
     @Autowired
     StringRedisTemplate redisTemplate;
     @Autowired
-    LikePostUseCase likePostUseCase;
-    @Autowired
-    GetLikedPostIdsUseCase getLikedPostIdsUseCase;
-    @Autowired
     GetRecentPostsByAuthorUseCase getRecentPostsByAuthorUseCase;
     @Autowired
     CreateReplyUseCase createReplyUseCase;
@@ -58,22 +52,6 @@ class CollectionCacheExpiryIntegrationTest {
     GetRepliesUseCase getRepliesUseCase;
     @Autowired
     ProcessPostCreatedUseCase processPostCreatedUseCase;
-
-    // --- 멤버십: post-likers ---
-
-    @Test
-    void 좋아요_캐시가_만료된_뒤_다른_사용자가_좋아요해도_기존_좋아요는_유지된다() throws Exception {
-        long author = createUser(mockMvc, "cc-like-author", "Author");
-        long first = createUser(mockMvc, "cc-like-first", "First");
-        long second = createUser(mockMvc, "cc-like-second", "Second");
-        long postId = createPost(mockMvc, author, "likers");
-
-        likePostUseCase.like(postId, first);
-        expire(RedisKeys.postLikers(postId));
-        likePostUseCase.like(postId, second);
-
-        assertThat(getLikedPostIdsUseCase.likedPostIds(List.of(postId), first)).containsExactly(postId);
-    }
 
     // --- 시간순 인덱스: author-posts ---
 
@@ -87,7 +65,7 @@ class CollectionCacheExpiryIntegrationTest {
         long p3 = createPost(mockMvc, author, "a3");
 
         assertThat(getRecentPostsByAuthorUseCase.recent(author, 20))
-                .extracting(PostView::id).containsExactlyInAnyOrder(p1, p2, p3);
+                .extracting(PostRef::postId).containsExactlyInAnyOrder(p1, p2, p3);
     }
 
     @Test
@@ -101,7 +79,7 @@ class CollectionCacheExpiryIntegrationTest {
         getRecentPostsByAuthorUseCase.recent(author, 1); // 콜드 스타트 재구성이 1건만으로 일어난다
 
         assertThat(getRecentPostsByAuthorUseCase.recent(author, 20))
-                .extracting(PostView::id).containsExactlyInAnyOrder(p1, p2, p3);
+                .extracting(PostRef::postId).containsExactlyInAnyOrder(p1, p2, p3);
     }
 
     // --- 시간순 인덱스: post-replies ---

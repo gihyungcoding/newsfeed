@@ -5,6 +5,8 @@ import com.newsfeed.user.domain.FollowCounts;
 import com.newsfeed.user.domain.User;
 import org.springframework.stereotype.Component;
 
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 
 @Component
@@ -24,6 +26,11 @@ class UserPersistenceAdapter implements UserRepositoryPort {
     @Override
     public Optional<User> findById(long userId) {
         return userJpaRepository.findById(userId).map(UserJpaEntity::toDomain);
+    }
+
+    @Override
+    public List<User> findAllByIds(Collection<Long> userIds) {
+        return userJpaRepository.findAllById(userIds).stream().map(UserJpaEntity::toDomain).toList();
     }
 
     @Override

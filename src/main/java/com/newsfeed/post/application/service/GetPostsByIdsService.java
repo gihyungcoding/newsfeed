@@ -8,7 +8,6 @@ import com.newsfeed.post.domain.Post;
 import com.newsfeed.post.domain.PostCounts;
 import org.springframework.stereotype.Service;
 
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -44,30 +43,29 @@ public class GetPostsByIdsService implements GetPostsByIdsUseCase {
     }
 
     private Map<Long, Post> resolvePosts(List<Long> postIds) {
-        Map<Long, Post> resolved = new HashMap<>();
-        List<Long> missIds = new ArrayList<>();
-        for (Long id : postIds) {
-            postCache.find(id).ifPresentOrElse(post -> resolved.put(id, post), () -> missIds.add(id));
-        }
+        // 캐시 조회는 파이프라인 1왕복, miss만 모아 IN 쿼리 1번, 채우기도 파이프라인 1왕복
+        Map<Long, Post> resolved = new HashMap<>(postCache.findAll(postIds));
+        List<Long> missIds = postIds.stream().filter(id -> !resolved.containsKey(id)).toList();
         if (!missIds.isEmpty()) {
-            // 캐시 miss만 모아 한 번의 IN 쿼리로 조회 — 건별 findById 반복(N+1)을 피한다
-            for (Post post : postRepository.findAllByIds(missIds)) {
-                resolved.put(post.id(), post);
-                postCache.save(post);
-            }
+            List<Post> loaded = postRepository.findAllByIds(missIds);
+            loaded.forEach(post -> resolved.put(post.id(), post));
+            postCache.saveAll(loaded);
         }
         return resolved;
     }
 
     private Map<Long, PostCounts> resolveCounts(List<Long> postIds) {
-        Map<Long, PostCounts> resolved = new HashMap<>();
-        for (Long id : postIds) {
-            PostCounts counts = postCountCache.find(id).orElseGet(() -> {
-                PostCounts loaded = postRepository.findCounts(id).orElse(PostCounts.zero());
-                postCountCache.save(id, loaded);
-                return loaded;
-            });
-            resolved.put(id, counts);
+        if (postIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, PostCounts> resolved = new HashMap<>(postCountCache.findAll(postIds));
+        List<Long> missIds = postIds.stream().filter(id -> !resolved.containsKey(id)).toList();
+        if (!missIds.isEmpty()) {
+            Map<Long, PostCounts> loaded = new HashMap<>(postRepository.findCountsByIds(missIds));
+            // postIds는 존재가 확인된 포스트뿐이라, 조회 사이에 삭제된 경우만 여기서 0으로 채워진다
+            missIds.forEach(id -> loaded.putIfAbsent(id, PostCounts.zero()));
+            resolved.putAll(loaded);
+            postCountCache.saveAll(loaded);
         }
         return resolved;
     }
