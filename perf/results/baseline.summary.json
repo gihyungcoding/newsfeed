@@ -1,0 +1,15 @@
+{
+  "label": "baseline",
+  "requests": 3040,
+  "rps": 101.1,
+  "latency_ms": {
+    "avg": 197.25,
+    "p(50)": 189.1,
+    "p(95)": 247.02,
+    "p(99)": 312.54,
+    "max": 430.03
+  },
+  "redis_cmds_per_req": 129.0,
+  "sql_queries_per_req": 21.0,
+  "check_pass_rate": 1
+}
