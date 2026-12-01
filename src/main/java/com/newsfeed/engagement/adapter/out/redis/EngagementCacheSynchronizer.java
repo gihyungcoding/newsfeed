@@ -25,7 +25,7 @@ class EngagementCacheSynchronizer {
 
     @TransactionalEventListener
     void on(PostLikedEvent event) {
-        postLikersCache.add(event.postId(), event.userId());
+        postLikersCache.addIfPresent(event.postId(), event.userId());
     }
 
     @TransactionalEventListener
@@ -35,6 +35,6 @@ class EngagementCacheSynchronizer {
 
     @TransactionalEventListener
     void on(ReplyCreatedEvent event) {
-        postRepliesCache.push(event.postId(), event.replyId(), event.createdAt().toEpochMilli());
+        postRepliesCache.pushIfPresent(event.postId(), event.replyId(), event.createdAt().toEpochMilli());
     }
 }

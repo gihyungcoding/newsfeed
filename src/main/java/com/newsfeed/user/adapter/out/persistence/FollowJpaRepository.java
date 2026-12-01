@@ -21,6 +21,9 @@ interface FollowJpaRepository extends JpaRepository<FollowJpaEntity, FollowJpaEn
                                @Param("afterFollowerId") Long afterFollowerId,
                                Pageable pageable);
 
+    @Query("select f.id.followeeId from FollowJpaEntity f where f.id.followerId = :followerId")
+    List<Long> findFollowingIds(@Param("followerId") long followerId);
+
     // follows와 users를 조인하는 명시적 연관관계가 없으므로(엔티티를 단순하게 유지하려는 선택),
     // JPQL의 다중 루트(comma) 문법으로 두 엔티티를 직접 결합한다.
     @Query("select f.id.followeeId from FollowJpaEntity f, UserJpaEntity u "

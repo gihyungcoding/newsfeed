@@ -42,8 +42,8 @@ newsfeed:
   fanout:
     celebrity-threshold: 1000    # 팔로워 수가 이 값을 넘으면 팬아웃 생략 (pull로 전환)
     follower-batch-size: 1000    # 팬아웃 시 팔로워 조회 페이지 크기
-    feed-max-size: 500           # feed:{userId} Sorted Set 상한
-  feed:
+  feed:                          # 피드 캐시(feed:{userId}) 정책 — 팬아웃(쓰기)과 피드 재구성(읽기)이 함께 쓴다
     cache-ttl-days: 30
+    max-size: 500                # Sorted Set 상한
   rate-limit:
     requests-per-second: 50

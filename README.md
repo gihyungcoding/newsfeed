@@ -131,13 +131,21 @@ curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'    # likeCount=1, replyCount=
 ./gradlew test      # Docker 필요 (Testcontainers가 MySQL·Redis·Kafka를 띄움)
 ```
 
-**84개 테스트, 모두 통과.**
+**94개 테스트, 모두 통과.**
 
 | 종류 | 대상 |
 |------|------|
 | 아키텍처 (ArchUnit) | 계층 방향, domain의 프레임워크 무의존, 컨텍스트 간 `port.in` 외 접근 금지 |
 | 유스케이스 단위 (Mockito) | 팔로우·좋아요의 멱등성과 동시성 경합, 하이브리드 팬아웃 분기, 피드 병합·중복 제거·커서, look-aside 캐시/DB 폴백, 횟수 조립 |
 | E2E (Testcontainers) | 발행 → Kafka → 팬아웃 → 피드 조회 전체 파이프라인, celebrity push 생략 + pull 병합, 좋아요·답글이 횟수와 `likedByMe`에 반영 |
+
+## 케이스 스터디
+
+문제를 발견한 경로(셀프 리뷰·측정·장애 주입), 재현, 원인, 고려한 선택지, 결정, 결과, 재발 방지까지 기록합니다. 재현 테스트는 수정 전 실패 상태로 먼저 커밋해 두었습니다.
+
+| # | 주제 | 발견 경로 | 핵심 |
+|---|------|-----------|------|
+| [01](docs/case-studies/01-collection-cache-partial-regeneration.md) | 만료된 컬렉션 캐시가 1건짜리 목록으로 되살아남 | 셀프 리뷰 → 재현 테스트 | 컬렉션 캐시의 완전성 불변식("추가는 있을 때만, 채우기는 없을 때만·용량만큼"), Lua 원자화, 팬아웃이 활성 사용자에게만 쓰는 부수 효과 |
 
 ## 개발 중 실제로 겪고 해결한 문제들
 

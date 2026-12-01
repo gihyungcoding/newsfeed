@@ -1,5 +1,7 @@
 package com.newsfeed.engagement.adapter.out.redis;
 
+import com.newsfeed.common.cache.CollectionCacheScripts;
+import com.newsfeed.common.cache.CollectionCacheScripts.ScoredMember;
 import com.newsfeed.common.cache.JitteredTtl;
 import com.newsfeed.common.cache.RedisKeys;
 import com.newsfeed.engagement.application.port.out.PostRepliesCachePort;
@@ -10,11 +12,10 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Set;
 
-/** post 컨텍스트의 AuthorPostsRedisCacheAdapter와 같은 패턴 (상한 100, TTL 1시간+지터). */
+/** post 컨텍스트의 AuthorPostsRedisCacheAdapter와 같은 패턴 (상한 {@link #CAPACITY}, TTL 1시간+지터). */
 @Component
 class PostRepliesRedisCacheAdapter implements PostRepliesCachePort {
 
-    private static final int MAX_SIZE = 100;
     private static final Duration BASE_TTL = Duration.ofHours(1);
 
     private final StringRedisTemplate redisTemplate;
@@ -24,11 +25,16 @@ class PostRepliesRedisCacheAdapter implements PostRepliesCachePort {
     }
 
     @Override
-    public void push(long postId, long replyId, long createdAtEpochMillis) {
-        String key = RedisKeys.postReplies(postId);
-        redisTemplate.opsForZSet().add(key, String.valueOf(replyId), createdAtEpochMillis);
-        redisTemplate.opsForZSet().removeRange(key, 0, -(MAX_SIZE + 1));
-        redisTemplate.expire(key, JitteredTtl.of(BASE_TTL, 0.1));
+    public void pushIfPresent(long postId, long replyId, long createdAtEpochMillis) {
+        CollectionCacheScripts.zsetAddIfPresent(redisTemplate, List.of(RedisKeys.postReplies(postId)),
+                String.valueOf(replyId), createdAtEpochMillis, CAPACITY, JitteredTtl.of(BASE_TTL, 0.1));
+    }
+
+    @Override
+    public void fillIfAbsent(long postId, List<Entry> entries) {
+        CollectionCacheScripts.zsetFillIfAbsent(redisTemplate, RedisKeys.postReplies(postId),
+                entries.stream().map(e -> new ScoredMember(String.valueOf(e.replyId()), e.createdAtEpochMillis())).toList(),
+                CAPACITY, JitteredTtl.of(BASE_TTL, 0.1));
     }
 
     @Override

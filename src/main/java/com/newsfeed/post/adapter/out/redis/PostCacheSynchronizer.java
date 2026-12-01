@@ -25,6 +25,6 @@ class PostCacheSynchronizer {
     @TransactionalEventListener
     void on(PostCreatedEvent event) {
         postCache.save(new Post(event.postId(), event.authorId(), event.content(), event.createdAt()));
-        authorPostsCache.push(event.authorId(), event.postId(), event.createdAt().toEpochMilli());
+        authorPostsCache.pushIfPresent(event.authorId(), event.postId(), event.createdAt().toEpochMilli());
     }
 }

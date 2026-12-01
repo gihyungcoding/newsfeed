@@ -37,7 +37,7 @@ class FanoutServiceTest {
 
     private FanoutService fanoutService(int celebrityThreshold, int batchSize) {
         return new FanoutService(getFollowCountsUseCase, getFollowerIdsUseCase, feedCacheWritePort,
-                new FanoutProperties(celebrityThreshold, batchSize, 500));
+                new FanoutProperties(celebrityThreshold, batchSize));
     }
 
     @Test

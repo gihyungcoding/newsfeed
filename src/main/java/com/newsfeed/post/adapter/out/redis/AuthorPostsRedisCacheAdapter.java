@@ -1,5 +1,7 @@
 package com.newsfeed.post.adapter.out.redis;
 
+import com.newsfeed.common.cache.CollectionCacheScripts;
+import com.newsfeed.common.cache.CollectionCacheScripts.ScoredMember;
 import com.newsfeed.common.cache.JitteredTtl;
 import com.newsfeed.common.cache.RedisKeys;
 import com.newsfeed.post.application.port.out.AuthorPostsCachePort;
@@ -10,14 +12,10 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Set;
 
-/**
- * 작성자별 최근 포스트 캐시 (author-posts:{authorId}, Sorted Set).
- * 최근 100개로 상한을 둔다 — celebrity pull 경로는 최근 포스트 몇 개만 보면 충분하다.
- */
+/** 작성자별 최근 포스트 캐시 (author-posts:{authorId}, Sorted Set). 상한 {@link #CAPACITY}개. */
 @Component
 class AuthorPostsRedisCacheAdapter implements AuthorPostsCachePort {
 
-    private static final int MAX_SIZE = 100;
     private static final Duration BASE_TTL = Duration.ofHours(1);
 
     private final StringRedisTemplate redisTemplate;
@@ -27,11 +25,16 @@ class AuthorPostsRedisCacheAdapter implements AuthorPostsCachePort {
     }
 
     @Override
-    public void push(long authorId, long postId, long createdAtEpochMillis) {
-        String key = RedisKeys.authorPosts(authorId);
-        redisTemplate.opsForZSet().add(key, String.valueOf(postId), createdAtEpochMillis);
-        redisTemplate.opsForZSet().removeRange(key, 0, -(MAX_SIZE + 1));
-        redisTemplate.expire(key, JitteredTtl.of(BASE_TTL, 0.1));
+    public void pushIfPresent(long authorId, long postId, long createdAtEpochMillis) {
+        CollectionCacheScripts.zsetAddIfPresent(redisTemplate, List.of(RedisKeys.authorPosts(authorId)),
+                String.valueOf(postId), createdAtEpochMillis, CAPACITY, JitteredTtl.of(BASE_TTL, 0.1));
+    }
+
+    @Override
+    public void fillIfAbsent(long authorId, List<Entry> entries) {
+        CollectionCacheScripts.zsetFillIfAbsent(redisTemplate, RedisKeys.authorPosts(authorId),
+                entries.stream().map(e -> new ScoredMember(String.valueOf(e.postId()), e.createdAtEpochMillis())).toList(),
+                CAPACITY, JitteredTtl.of(BASE_TTL, 0.1));
     }
 
     @Override

@@ -18,6 +18,7 @@ import java.util.Set;
 import static com.newsfeed.support.ApiFixtures.createPost;
 import static com.newsfeed.support.ApiFixtures.createUser;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -40,18 +41,29 @@ class PostFanoutIntegrationTest {
     StringRedisTemplate redisTemplate;
 
     @Test
-    void 포스트_발행이_팔로워의_피드_캐시에_팬아웃된다() throws Exception {
+    void 포스트_발행이_피드가_있는_팔로워에게만_팬아웃된다() throws Exception {
         long alice = createUser(mockMvc, "alice-fanout", "Alice");
         long bob = createUser(mockMvc, "bob-fanout", "Bob");
+        long carol = createUser(mockMvc, "carol-fanout", "Carol");
+        follow(bob, alice);
+        follow(carol, alice);
 
-        mockMvc.perform(post("/api/users/{id}/follow", alice).header("X-USER-ID", bob))
-                .andExpect(status().isNoContent());
+        // bob만 피드를 한 번 조회해 피드 캐시를 만든다 (조회 시 DB에서 재구성됨). carol은 조회하지 않는다.
+        createPost(mockMvc, alice, "재구성용 첫 포스트");
+        mockMvc.perform(get("/api/feed").header("X-USER-ID", bob)).andExpect(status().isOk());
 
-        long postId = createPost(mockMvc, alice, "첫 팬아웃 테스트 포스트");
+        long postId = createPost(mockMvc, alice, "팬아웃 대상 포스트");
 
         Set<String> feedMembers = awaitFeedContains(bob, postId);
-
         assertThat(feedMembers).contains(String.valueOf(postId));
+        // 같은 배치로 처리된 carol은 피드 캐시가 없으므로 팬아웃이 키를 새로 만들지 않는다
+        // (만들면 원소 1개짜리 "불완전한 피드"가 된다 — carol의 다음 조회가 DB에서 재구성한다)
+        assertThat(redisTemplate.hasKey(RedisKeys.feed(carol))).isFalse();
+    }
+
+    private void follow(long follower, long target) throws Exception {
+        mockMvc.perform(post("/api/users/{id}/follow", target).header("X-USER-ID", follower))
+                .andExpect(status().isNoContent());
     }
 
     private Set<String> awaitFeedContains(long followerId, long postId) throws InterruptedException {

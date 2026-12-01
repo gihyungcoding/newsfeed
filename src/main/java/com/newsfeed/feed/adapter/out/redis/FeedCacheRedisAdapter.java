@@ -1,18 +1,23 @@
 package com.newsfeed.feed.adapter.out.redis;
 
+import com.newsfeed.common.cache.CollectionCacheScripts;
+import com.newsfeed.common.cache.CollectionCacheScripts.ScoredMember;
+import com.newsfeed.common.cache.JitteredTtl;
 import com.newsfeed.common.cache.RedisKeys;
-import com.newsfeed.feed.application.port.out.FeedCacheReadPort;
+import com.newsfeed.feed.FeedCacheProperties;
+import com.newsfeed.feed.application.port.out.FeedCachePort;
 import com.newsfeed.feed.domain.PushedPost;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ZSetOperations;
 import org.springframework.stereotype.Component;
 
+import java.time.Duration;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
 
 /**
- * feed:{userId} 캐시 읽기. Boot 4의 {@code ZSetOperations}는 (역)범위 조회에 {@code Range}/
+ * feed:{userId} 캐시. Boot 4의 {@code ZSetOperations}는 (역)범위 조회에 {@code Range}/
  * {@code Limit} 조합이 아니라 {@code double} min/max 오버로드만 제공한다. score가 항상 정수
  * 밀리초이므로, "cursor 미만(제외)"을 표현하려고 작은 값을 빼는 방식(epsilon trick)을 쓴다 —
  * Redis CLI의 {@code ZREVRANGEBYSCORE key (cursor +inf} 문법과 동등한 효과를 낸다.
@@ -24,14 +29,16 @@ import java.util.Set;
  * 정밀도 문제 없이 "바로 아래 정수보다는 크고 cursor보다는 작은" 값이 된다.
  */
 @Component
-class FeedCacheReadRedisAdapter implements FeedCacheReadPort {
+class FeedCacheRedisAdapter implements FeedCachePort {
 
     private static final double EPSILON = 0.5;
 
     private final StringRedisTemplate redisTemplate;
+    private final FeedCacheProperties feedCacheProperties;
 
-    FeedCacheReadRedisAdapter(StringRedisTemplate redisTemplate) {
+    FeedCacheRedisAdapter(StringRedisTemplate redisTemplate, FeedCacheProperties feedCacheProperties) {
         this.redisTemplate = redisTemplate;
+        this.feedCacheProperties = feedCacheProperties;
     }
 
     @Override
@@ -47,5 +54,18 @@ class FeedCacheReadRedisAdapter implements FeedCacheReadPort {
                 .sorted(Comparator.comparing(ZSetOperations.TypedTuple<String>::getScore).reversed())
                 .map(t -> new PushedPost(Long.parseLong(t.getValue()), t.getScore().longValue()))
                 .toList();
+    }
+
+    @Override
+    public boolean exists(long userId) {
+        return Boolean.TRUE.equals(redisTemplate.hasKey(RedisKeys.feed(userId)));
+    }
+
+    @Override
+    public void fillIfAbsent(long userId, List<PushedPost> entries) {
+        CollectionCacheScripts.zsetFillIfAbsent(redisTemplate, RedisKeys.feed(userId),
+                entries.stream().map(e -> new ScoredMember(String.valueOf(e.postId()), e.createdAtEpochMillis())).toList(),
+                feedCacheProperties.maxSize(),
+                JitteredTtl.of(Duration.ofDays(feedCacheProperties.cacheTtlDays()), 0.1));
     }
 }

@@ -9,7 +9,11 @@ package com.newsfeed.engagement.application.port.out;
  */
 public interface PostLikersCachePort {
 
-    void add(long postId, long userId);
+    /**
+     * 캐시 키가 있을 때만 추가한다. 만료된 뒤의 좋아요가 원소 1개짜리 Set을 새로 만들면,
+     * {@link #exists}가 true가 되어 그 전에 좋아요한 사용자들이 isMember=false로 판정된다.
+     */
+    void addIfPresent(long postId, long userId);
 
     void remove(long postId, long userId);
 
