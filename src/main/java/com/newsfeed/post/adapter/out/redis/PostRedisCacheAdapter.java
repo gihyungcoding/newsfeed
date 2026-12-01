@@ -1,5 +1,6 @@
 package com.newsfeed.post.adapter.out.redis;
 
+import com.newsfeed.common.cache.HashBatch;
 import com.newsfeed.common.cache.JitteredTtl;
 import com.newsfeed.common.cache.RedisKeys;
 import com.newsfeed.post.application.port.out.PostCachePort;
@@ -9,8 +10,11 @@ import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 
 /**
  * 포스트 콘텐츠 캐시 (post:{id}, Hash). content/authorId/createdAt처럼 발행 후 바뀌지 않는
@@ -28,25 +32,41 @@ class PostRedisCacheAdapter implements PostCachePort {
     }
 
     @Override
-    public Optional<Post> find(long postId) {
-        Map<Object, Object> entries = redisTemplate.opsForHash().entries(RedisKeys.post(postId));
-        if (entries.isEmpty()) {
-            return Optional.empty();
+    public Map<Long, Post> findAll(Collection<Long> postIds) {
+        List<Long> ids = List.copyOf(postIds);
+        List<Map<Object, Object>> hashes = HashBatch.getAll(redisTemplate, ids.stream().map(RedisKeys::post).toList());
+        Map<Long, Post> found = new HashMap<>();
+        for (int i = 0; i < ids.size(); i++) {
+            Map<Object, Object> fields = hashes.get(i);
+            if (!fields.isEmpty()) {
+                found.put(ids.get(i), toPost(ids.get(i), fields));
+            }
         }
-        return Optional.of(new Post(
-                postId,
-                Long.parseLong((String) entries.get("authorId")),
-                (String) entries.get("content"),
-                Instant.ofEpochMilli(Long.parseLong((String) entries.get("createdAt")))));
+        return found;
     }
 
     @Override
     public void save(Post post) {
-        String key = RedisKeys.post(post.id());
-        redisTemplate.opsForHash().putAll(key, Map.of(
-                "authorId", String.valueOf(post.authorId()),
-                "content", post.content(),
-                "createdAt", String.valueOf(post.createdAt().toEpochMilli())));
-        redisTemplate.expire(key, JitteredTtl.of(BASE_TTL, 0.1));
+        saveAll(List.of(post));
+    }
+
+    @Override
+    public void saveAll(List<Post> posts) {
+        Map<String, Map<String, String>> entries = new LinkedHashMap<>();
+        for (Post post : posts) {
+            entries.put(RedisKeys.post(post.id()), Map.of(
+                    "authorId", String.valueOf(post.authorId()),
+                    "content", post.content(),
+                    "createdAt", String.valueOf(post.createdAt().toEpochMilli())));
+        }
+        HashBatch.putAll(redisTemplate, entries, () -> JitteredTtl.of(BASE_TTL, 0.1));
+    }
+
+    private Post toPost(long postId, Map<Object, Object> fields) {
+        return new Post(
+                postId,
+                Long.parseLong((String) fields.get("authorId")),
+                (String) fields.get("content"),
+                Instant.ofEpochMilli(Long.parseLong((String) fields.get("createdAt"))));
     }
 }

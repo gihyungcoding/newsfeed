@@ -44,11 +44,6 @@ public final class RedisKeys {
         return "author-posts:v2:" + authorId;
     }
 
-    /** 좋아요 누른 사용자 목록 (Set). */
-    public static String postLikers(long postId) {
-        return "post-likers:" + postId;
-    }
-
     /** 답글 ID 목록 (Sorted Set). */
     public static String postReplies(long postId) {
         return "post-replies:v2:" + postId;

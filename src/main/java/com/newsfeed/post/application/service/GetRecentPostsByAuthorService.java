@@ -1,9 +1,8 @@
 package com.newsfeed.post.application.service;
 
-import com.newsfeed.post.application.port.in.GetPostsByIdsUseCase;
 import com.newsfeed.post.application.port.in.GetRecentPostsByAuthorUseCase;
+import com.newsfeed.post.application.port.in.PostRef;
 import com.newsfeed.post.application.port.out.AuthorPostsCachePort;
-import com.newsfeed.post.application.port.out.PostCachePort;
 import com.newsfeed.post.application.port.out.PostRepositoryPort;
 import com.newsfeed.post.domain.Post;
 import org.springframework.stereotype.Service;
@@ -14,26 +13,19 @@ import java.util.List;
 public class GetRecentPostsByAuthorService implements GetRecentPostsByAuthorUseCase {
 
     private final AuthorPostsCachePort authorPostsCache;
-    private final PostCachePort postCache;
     private final PostRepositoryPort postRepository;
-    private final GetPostsByIdsUseCase getPostsByIdsUseCase;
 
-    public GetRecentPostsByAuthorService(AuthorPostsCachePort authorPostsCache,
-                                         PostCachePort postCache,
-                                         PostRepositoryPort postRepository,
-                                         GetPostsByIdsUseCase getPostsByIdsUseCase) {
+    public GetRecentPostsByAuthorService(AuthorPostsCachePort authorPostsCache, PostRepositoryPort postRepository) {
         this.authorPostsCache = authorPostsCache;
-        this.postCache = postCache;
         this.postRepository = postRepository;
-        this.getPostsByIdsUseCase = getPostsByIdsUseCase;
     }
 
     @Override
-    public List<GetPostsByIdsUseCase.PostView> recent(long authorId, int limit) {
+    public List<PostRef> recent(long authorId, int limit) {
         if (limit <= AuthorPostsCachePort.CAPACITY) {
-            List<Long> cachedIds = authorPostsCache.recentPostIds(authorId, limit);
-            if (!cachedIds.isEmpty()) {
-                return getPostsByIdsUseCase.list(cachedIds);
+            List<AuthorPostsCachePort.Entry> cached = authorPostsCache.recentEntries(authorId, limit);
+            if (!cached.isEmpty()) {
+                return cached.stream().map(e -> new PostRef(e.postId(), e.createdAtEpochMillis())).toList();
             }
         }
         // 콜드 스타트(또는 캐시 용량을 넘는 요청): DB에서 읽는다.
@@ -44,11 +36,9 @@ public class GetRecentPostsByAuthorService implements GetRecentPostsByAuthorUseC
                 .limit(AuthorPostsCachePort.CAPACITY)
                 .map(post -> new AuthorPostsCachePort.Entry(post.id(), post.createdAt().toEpochMilli()))
                 .toList());
-
-        // 실제로 반환할 포스트만 콘텐츠 캐시에 미리 채워, 이어지는 list() 호출이 DB를 다시 읽지 않게 한다.
-        // 콘텐츠·횟수 조립은 getPostsByIdsUseCase에 위임해 조립 로직을 한 곳에 둔다.
-        List<Post> page = fromDb.stream().limit(limit).toList();
-        page.forEach(postCache::save);
-        return getPostsByIdsUseCase.list(page.stream().map(Post::id).toList());
+        return fromDb.stream()
+                .limit(limit)
+                .map(post -> new PostRef(post.id(), post.createdAt().toEpochMilli()))
+                .toList();
     }
 }

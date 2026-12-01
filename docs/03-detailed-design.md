@@ -59,7 +59,7 @@
 | | 작성자 프로필 | `user:{userId}` | Hash `{username, displayName, createdAt}` | look-aside, TTL 1시간. 프로필 수정 API가 없어 사실상 불변 |
 | **멤버십** | 팔로잉 | `following:{userId}` | Set (userId) | look-aside, TTL 1시간. 피드 조회 시 celebrity 필터링에 사용 |
 | | 팔로어 | (캐시 안 함 — DB 배치 조회) | — | 팬아웃 워커는 이벤트당 1회, 페이지 단위로 DB에서 직접 읽는다. 반복 조회가 아니라 캐시 실익이 낮음 |
-| | 좋아요한 사용자 | `post-likers:{postId}` | Set (userId) | 좋아요 시 키가 있으면 add, 취소 시 remove, TTL 1시간. "내가 좋아요 했는지(likedByMe)" 판정 — 키가 없으면 DB(PK 조회)로 판정 |
+| | 좋아요 여부 | (캐시 안 함 — DB 배치 조회) | — | likedByMe는 `post_id IN (...) AND user_id = ?` PK 조회 1번. 예전의 `post-likers:{postId}` Set은 빈 Set을 만들 수 없어 좋아요 0개 포스트가 항상 miss였으므로 제거 ([케이스 03](case-studies/03-feed-read-path-round-trips.md)) |
 | **카운터** | 좋아요·답글 횟수 | `cnt:post:{postId}` | Hash `{likes, replies}` | look-aside + 쓰기 시 `HINCRBY` 증분, TTL 1시간 |
 | | 팔로어·팔로잉 횟수 | `cnt:user:{userId}` | Hash `{followers, following}` | look-aside + `HINCRBY` 증분. **celebrity 판정에 사용** (매번 `COUNT` 쿼리 방지) |
 
@@ -116,10 +116,10 @@ GET /api/feed?cursor={nextCursor}&size=20
 1. feed:{me}에서 (작성시각, postId)가 커서 뒤인 것 최대 size개 → 푸시된 postId 목록
 2. 내가 팔로우한 celebrity 목록 조회 (follows ⋈ 팔로워 수 기준)
 3. 각 celebrity의 최근 포스트를 pull (작성자별 포스트 캐시/DB)
-4. 1 + 3을 createdAt 역순으로 병합, postId 중복 제거, size개 절단
-5. postId → post 캐시(miss 시 DB) 조립, authorId → user 캐시 조립
-6. postId → 카운터 캐시(`cnt:post:{id}`)에서 likeCount/replyCount, 멤버십 캐시(`post-likers:{id}`)에서 likedByMe 조립
-7. 응답: items[] + nextCursor(마지막 아이템의 (createdAt, postId)를 인코딩한 불투명 문자열)
+4. 1 + 3을 (postId, 작성시각) 참조만으로 병합 — postId 중복 제거, (작성시각, id) 역순 정렬, size개 절단
+5. 확정된 postId만 조립 (late hydration): post 캐시·카운터 캐시·user 캐시를 종류별로 파이프라인 1왕복, miss는 IN 쿼리 1번
+6. likedByMe는 post_likes PK IN 쿼리 1번
+7. 응답: items[] + nextCursor(4에서 자른 마지막 참조의 (createdAt, postId)를 인코딩한 불투명 문자열)
 ```
 
 - **커서 기반 페이지네이션**: offset 방식은 새 포스트 유입 시 중복/누락이 생기므로 커서를 쓴다. 정렬 키는 **(작성시각, id)** 이다 — 작성시각만으로는 고유하지 않아, 같은 밀리초 묶음의 중간에서 페이지가 끊기면 나머지가 누락된다 ([케이스 스터디 02](case-studies/02-same-millisecond-pagination.md)). DB는 `created_at < c OR (created_at = c AND id < cid)` keyset 조건과 `(x, created_at, id)` 인덱스의 역방향 스캔으로 처리한다.
@@ -132,7 +132,7 @@ GET /api/feed?cursor={nextCursor}&size=20
 - **celebrity 깊은 페이지네이션 미지원**: celebrity pull은 `author-posts` 캐시(최근 100개)에서 가져오므로, 커서가 그보다 오래된 시점을 가리키면 celebrity 포스트는 병합 대상에서 빠진다. 일반 팔로잉의 push분은 `feed:{userId}`(최근 500개) 범위 안에서만 페이지네이션된다.
 - **`nextCursor` 휴리스틱**: 결과가 정확히 `size`개면 다음 페이지가 있다고 가정한다. 마지막 페이지가 정확히 `size`개로 끝나면 다음 호출이 빈 목록을 반환하며 자연 종료된다.
 - **언팔로우는 피드 캐시를 소급 정리하지 않는다**: 이미 push된 postId는 TTL/상한(500개)으로 자연 소멸할 때까지 남는다.
-- **조회 경로의 건별 캐시 왕복**: `post:{id}`·`cnt:post:{id}`·`post-likers:{id}` 조회는 postId마다 개별 Redis 호출이다. 페이지당 20~40건 규모에서는 허용 범위이며, 병목이 되면 Redis 파이프라인(또는 `MGET`)으로 묶는 것이 첫 번째 최적화 후보다.
+- **조회 경로의 왕복 수**: 처음에는 postId마다 개별 Redis 호출이었고, 측정해 보니 피드 1회당 Redis 명령 129개·SQL 21개였다. 참조로 먼저 자른 뒤 확정된 글만 종류별 파이프라인으로 조회하도록 바꿔 왕복 약 10회·SQL 2회가 되었다 ([케이스 03](case-studies/03-feed-read-path-round-trips.md)). 파이프라인은 전용 커넥션이 필요하므로 Lettuce 커넥션 풀을 함께 둔다. 남은 SQL 1회는 celebrity 판정 조인이다.
 
 ## 3.5 좋아요·답글 쓰기 경로 (engagement 컨텍스트)
 
@@ -140,9 +140,9 @@ GET /api/feed?cursor={nextCursor}&size=20
 좋아요:   POST /api/posts/{postId}/like
 1. post_likes에 INSERT (PK = (post_id, user_id) → 중복 좋아요는 DB가 차단, 멱등)
 2. 같은 트랜잭션에서 posts.like_count + 1
-3. 커밋 후 Redis: SADD post-likers:{postId} {userId}, HINCRBY cnt:post:{postId} likes 1
+3. 커밋 후 Redis: HINCRBY cnt:post:{postId} likes 1 (키가 있을 때만)
 
-좋아요 취소: DELETE — 위의 역연산 (DELETE 행, count - 1, SREM, HINCRBY -1)
+좋아요 취소: DELETE — 위의 역연산 (DELETE 행, count - 1, HINCRBY -1)
 
 답글:     POST /api/posts/{postId}/replies
 1. replies에 INSERT + posts.reply_count + 1 (한 트랜잭션)

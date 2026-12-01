@@ -20,8 +20,8 @@ public interface AuthorPostsCachePort {
 
     void fillIfAbsent(long authorId, List<Entry> entries);
 
-    /** 최근 postId 최대 limit개. 캐시가 없으면(콜드 스타트) 빈 목록을 반환한다 — 호출자가 DB로 fallback한다. */
-    List<Long> recentPostIds(long authorId, int limit);
+    /** 최근 항목(postId, 작성시각) 최대 limit개. 캐시가 없으면(콜드 스타트) 빈 목록 — 호출자가 DB로 fallback한다. */
+    List<Entry> recentEntries(long authorId, int limit);
 
     record Entry(long postId, long createdAtEpochMillis) {
     }

@@ -1,5 +1,6 @@
 package com.newsfeed.user.adapter.out.redis;
 
+import com.newsfeed.common.cache.HashBatch;
 import com.newsfeed.common.cache.JitteredTtl;
 import com.newsfeed.common.cache.RedisKeys;
 import com.newsfeed.user.application.port.out.UserCachePort;
@@ -9,6 +10,10 @@ import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -29,25 +34,42 @@ class UserRedisCacheAdapter implements UserCachePort {
 
     @Override
     public Optional<User> find(long userId) {
-        Map<Object, Object> entries = redisTemplate.opsForHash().entries(RedisKeys.userProfile(userId));
-        if (entries.isEmpty()) {
-            return Optional.empty();
+        return Optional.ofNullable(findAll(List.of(userId)).get(userId));
+    }
+
+    @Override
+    public Map<Long, User> findAll(Collection<Long> userIds) {
+        List<Long> ids = List.copyOf(userIds);
+        List<Map<Object, Object>> hashes = HashBatch.getAll(redisTemplate, ids.stream().map(RedisKeys::userProfile).toList());
+        Map<Long, User> found = new HashMap<>();
+        for (int i = 0; i < ids.size(); i++) {
+            Map<Object, Object> fields = hashes.get(i);
+            if (!fields.isEmpty()) {
+                found.put(ids.get(i), new User(
+                        ids.get(i),
+                        (String) fields.get("username"),
+                        (String) fields.get("displayName"),
+                        Instant.ofEpochMilli(Long.parseLong((String) fields.get("createdAt")))));
+            }
         }
-        return Optional.of(new User(
-                userId,
-                (String) entries.get("username"),
-                (String) entries.get("displayName"),
-                Instant.ofEpochMilli(Long.parseLong((String) entries.get("createdAt")))));
+        return found;
     }
 
     @Override
     public void save(User user) {
-        String key = RedisKeys.userProfile(user.id());
-        redisTemplate.opsForHash().putAll(key, Map.of(
-                "username", user.username(),
-                "displayName", user.displayName(),
-                "createdAt", String.valueOf(user.createdAt().toEpochMilli())));
+        saveAll(List.of(user));
+    }
+
+    @Override
+    public void saveAll(List<User> users) {
+        Map<String, Map<String, String>> entries = new LinkedHashMap<>();
+        for (User user : users) {
+            entries.put(RedisKeys.userProfile(user.id()), Map.of(
+                    "username", user.username(),
+                    "displayName", user.displayName(),
+                    "createdAt", String.valueOf(user.createdAt().toEpochMilli())));
+        }
         // 지터를 둬서 동시에 적재된 프로필들이 한꺼번에 만료되지 않게 한다 (캐시 눈사태 예방)
-        redisTemplate.expire(key, JitteredTtl.of(BASE_TTL, 0.1));
+        HashBatch.putAll(redisTemplate, entries, () -> JitteredTtl.of(BASE_TTL, 0.1));
     }
 }

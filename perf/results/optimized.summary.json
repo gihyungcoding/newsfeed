@@ -1,0 +1,15 @@
+{
+  "label": "optimized",
+  "requests": 16731,
+  "rps": 557.2,
+  "latency_ms": {
+    "avg": 35.63,
+    "p(50)": 29.7,
+    "p(95)": 69.73,
+    "p(99)": 116.11,
+    "max": 313.95
+  },
+  "redis_cmds_per_req": 48.9,
+  "sql_queries_per_req": 2.0,
+  "check_pass_rate": 1
+}

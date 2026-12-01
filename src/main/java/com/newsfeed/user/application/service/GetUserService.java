@@ -11,6 +11,11 @@ import com.newsfeed.user.domain.FollowCounts;
 import com.newsfeed.user.domain.User;
 import org.springframework.stereotype.Service;
 
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
 @Service
 public class GetUserService implements GetUserUseCase, GetFollowCountsUseCase, GetUserSummaryUseCase {
 
@@ -40,6 +45,24 @@ public class GetUserService implements GetUserUseCase, GetFollowCountsUseCase, G
     public UserSummary getSummary(long userId) {
         User user = loadUser(userId);
         return new UserSummary(user.id(), user.username(), user.displayName());
+    }
+
+    @Override
+    public Map<Long, UserSummary> getSummaries(Collection<Long> userIds) {
+        if (userIds.isEmpty()) {
+            return Map.of();
+        }
+        // 캐시 조회 파이프라인 1왕복 → miss만 IN 쿼리 1번 → 채우기 파이프라인 1왕복
+        Map<Long, User> users = new HashMap<>(userCache.findAll(userIds));
+        List<Long> missIds = userIds.stream().distinct().filter(id -> !users.containsKey(id)).toList();
+        if (!missIds.isEmpty()) {
+            List<User> loaded = userRepository.findAllByIds(missIds);
+            loaded.forEach(user -> users.put(user.id(), user));
+            userCache.saveAll(loaded);
+        }
+        Map<Long, UserSummary> summaries = new HashMap<>();
+        users.forEach((id, user) -> summaries.put(id, new UserSummary(user.id(), user.username(), user.displayName())));
+        return summaries;
     }
 
     // look-aside: 캐시 조회 → miss면 DB 조회 → 캐시 적재. get()과 getSummary()가 공유한다.

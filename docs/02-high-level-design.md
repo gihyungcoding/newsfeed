@@ -28,7 +28,7 @@ flowchart LR
     subgraph Cache["Redis 캐시 (변경 특성별 4종)"]
         IndexCache[시간순 인덱스<br/>feed:userId · author-posts:id · post-replies:id]
         EntityCache[불변 엔티티<br/>post:id · user:id]
-        MemberCache[멤버십<br/>post-likers:id · following:userId]
+        MemberCache[멤버십<br/>following:userId]
         CounterCache[카운터<br/>cnt:post:id · cnt:user:id]
     end
 
@@ -111,7 +111,7 @@ sequenceDiagram
 |--------|--------|------|
 | 포스트, 사용자, 팔로우, 좋아요, 답글 | MySQL | 관계형 데이터, 영속성의 원천(source of truth) |
 | 뉴스피드 (post ID 목록) | Redis Sorted Set | 시간순 정렬 + 범위 조회 + 상한 유지가 자료구조로 자연스럽게 해결됨 |
-| 포스트/사용자 상세, 좋아요한 사용자 목록 | Redis (look-aside) | read-heavy 워크로드에서 DB 부하 차단 |
+| 포스트/사용자 상세, 팔로잉 목록 | Redis (look-aside) | read-heavy 워크로드에서 DB 부하 차단. 피드 한 페이지분은 종류별로 파이프라인 1왕복에 묶어 조회 |
 | 좋아요·답글·팔로어 횟수 | MySQL 비정규화 컬럼 + Redis Hash | `COUNT(*)` 회피. 원천은 행, 컬럼·캐시는 파생값 ([03-detailed-design.md](03-detailed-design.md) §3.2) |
 | 이벤트 스트림 | Kafka | 발행/팬아웃 분리, 컨슈머 수평 확장, 재처리 가능 |
 
