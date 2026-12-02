@@ -55,7 +55,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,metrics   # metrics: 서킷 상태 등 (/actuator/metrics/resilience4j.circuitbreaker.state)
   endpoint:
     health:
       group:

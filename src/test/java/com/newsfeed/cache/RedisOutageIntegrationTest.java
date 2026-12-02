@@ -4,6 +4,7 @@ import com.newsfeed.TestcontainersConfiguration;
 import com.newsfeed.common.cache.RedisGuard;
 import com.newsfeed.common.cache.RedisKeys;
 import com.newsfeed.common.cache.SortableMember;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -50,6 +51,8 @@ class RedisOutageIntegrationTest {
     StringRedisTemplate redisTemplate;
     @Autowired
     RedisGuard redisGuard;
+    @Autowired
+    MeterRegistry meterRegistry;
 
     @Test
     void Redis가_멈춰도_조회와_쓰기가_빠르게_응답하고_복구_후_장애_중의_쓰기가_반영된다() throws Exception {
@@ -75,6 +78,10 @@ class RedisOutageIntegrationTest {
                     .andExpect(status().isNoContent()).andReturn());
             timed("프로필 조회", () -> mockMvc.perform(get("/api/users/{id}", author).header("X-USER-ID", follower))
                     .andExpect(status().isOk()).andReturn());
+
+            // 운영자가 장애를 알아챌 수 있어야 한다 — 서킷 상태와 복구 대기 키 수가 지표로 보인다
+            assertThat(circuitState("open")).isEqualTo(1.0);
+            assertThat(pendingInvalidations()).isGreaterThanOrEqualTo(1.0); // 장애 중 좋아요의 횟수 캐시
         } finally {
             unpause();
         }
@@ -90,6 +97,19 @@ class RedisOutageIntegrationTest {
             return likes == null || "1".equals(likes);
         });
         assertThat(redisGuard.isOpen()).isFalse();
+        await("서킷 닫힘·복구 대기 키 0", () -> circuitState("closed") == 1.0 && pendingInvalidations() == 0.0);
+        // Actuator로도 같은 지표를 조회할 수 있다
+        mockMvc.perform(get("/actuator/metrics/resilience4j.circuitbreaker.state").param("tag", "name:redis"))
+                .andExpect(status().isOk());
+    }
+
+    private double circuitState(String state) {
+        return meterRegistry.get("resilience4j.circuitbreaker.state")
+                .tag("name", "redis").tag("state", state).gauge().value();
+    }
+
+    private double pendingInvalidations() {
+        return meterRegistry.get("newsfeed.redis.pending.invalidations").gauge().value();
     }
 
     private void await(String what, java.util.function.BooleanSupplier condition) throws InterruptedException {
