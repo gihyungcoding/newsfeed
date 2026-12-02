@@ -1,6 +1,7 @@
 package com.newsfeed.user.adapter.out.redis;
 
 import com.newsfeed.common.cache.JitteredTtl;
+import com.newsfeed.common.cache.RedisGuard;
 import com.newsfeed.common.cache.RedisKeys;
 import com.newsfeed.user.application.port.out.CelebrityFolloweesCachePort;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -28,13 +29,19 @@ class CelebrityFolloweesRedisCacheAdapter implements CelebrityFolloweesCachePort
     private static final Duration BASE_TTL = Duration.ofMinutes(1);
 
     private final StringRedisTemplate redisTemplate;
+    private final RedisGuard guard;
 
-    CelebrityFolloweesRedisCacheAdapter(StringRedisTemplate redisTemplate) {
+    CelebrityFolloweesRedisCacheAdapter(StringRedisTemplate redisTemplate, RedisGuard guard) {
         this.redisTemplate = redisTemplate;
+        this.guard = guard;
     }
 
     @Override
     public Optional<List<Long>> find(long userId, int celebrityThreshold) {
+        return guard.read(() -> findDirect(userId, celebrityThreshold), Optional.empty());
+    }
+
+    private Optional<List<Long>> findDirect(long userId, int celebrityThreshold) {
         String value = redisTemplate.opsForValue().get(RedisKeys.celebrityFollowees(userId));
         if (value == null) {
             return Optional.empty();
@@ -52,12 +59,20 @@ class CelebrityFolloweesRedisCacheAdapter implements CelebrityFolloweesCachePort
 
     @Override
     public void save(long userId, int celebrityThreshold, List<Long> celebrityIds) {
+        guard.fill(() -> saveDirect(userId, celebrityThreshold, celebrityIds));
+    }
+
+    private void saveDirect(long userId, int celebrityThreshold, List<Long> celebrityIds) {
         String value = celebrityThreshold + ":" + celebrityIds.stream().map(String::valueOf).collect(Collectors.joining(","));
         redisTemplate.opsForValue().set(RedisKeys.celebrityFollowees(userId), value, JitteredTtl.of(BASE_TTL, 0.1));
     }
 
     @Override
     public void evict(long userId) {
+        guard.update(() -> evictDirect(userId), List.of(RedisKeys.celebrityFollowees(userId)));
+    }
+
+    private void evictDirect(long userId) {
         redisTemplate.delete(RedisKeys.celebrityFollowees(userId));
     }
 }

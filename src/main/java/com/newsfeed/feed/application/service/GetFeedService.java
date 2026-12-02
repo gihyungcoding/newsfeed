@@ -1,6 +1,9 @@
 package com.newsfeed.feed.application.service;
 
+import com.newsfeed.common.cache.CacheUnavailableException;
+import com.newsfeed.common.error.ApiException;
 import com.newsfeed.common.pagination.Cursor;
+import com.newsfeed.feed.FeedDegradeProperties;
 import com.newsfeed.engagement.application.port.in.GetLikedPostIdsUseCase;
 import com.newsfeed.feed.CelebrityThresholdProperties;
 import com.newsfeed.feed.FeedCacheProperties;
@@ -18,6 +21,7 @@ import com.newsfeed.user.application.port.in.GetUserSummaryUseCase;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
+import java.util.concurrent.Semaphore;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -28,6 +32,10 @@ import java.util.stream.Collectors;
 /**
  * 하이브리드 뉴스피드 조회 (docs/03-detailed-design.md §3.4).
  * push분(feed:{userId} 캐시)과 celebrity pull분을 postId 기준으로 합쳐 최신순으로 자른다.
+ *
+ * <p>피드 캐시(Redis)를 쓸 수 없으면 팔로잉 전원의 글을 DB에서 직접 모아 같은 형식의 페이지를 만든다
+ * (fanout-on-read로 일시 전환). 이 조회는 캐시 경로보다 훨씬 비싸서 동시 실행 수에 상한을 두고, 넘치면
+ * DB까지 함께 쓰러지지 않도록 바로 503을 돌려준다 (docs/case-studies/07).
  */
 @Service
 public class GetFeedService implements GetFeedUseCase {
@@ -46,6 +54,7 @@ public class GetFeedService implements GetFeedUseCase {
     private final GetLikedPostIdsUseCase getLikedPostIdsUseCase;
     private final CelebrityThresholdProperties celebrityThresholdProperties;
     private final FeedCacheProperties feedCacheProperties;
+    private final Semaphore dbFallbackPermits;
 
     public GetFeedService(FeedCachePort feedCachePort,
                           GetCelebrityFolloweesUseCase getCelebrityFolloweesUseCase,
@@ -56,7 +65,8 @@ public class GetFeedService implements GetFeedUseCase {
                           GetUserSummaryUseCase getUserSummaryUseCase,
                           GetLikedPostIdsUseCase getLikedPostIdsUseCase,
                           CelebrityThresholdProperties celebrityThresholdProperties,
-                          FeedCacheProperties feedCacheProperties) {
+                          FeedCacheProperties feedCacheProperties,
+                          FeedDegradeProperties feedDegradeProperties) {
         this.feedCachePort = feedCachePort;
         this.getCelebrityFolloweesUseCase = getCelebrityFolloweesUseCase;
         this.getFollowingIdsUseCase = getFollowingIdsUseCase;
@@ -67,14 +77,41 @@ public class GetFeedService implements GetFeedUseCase {
         this.getLikedPostIdsUseCase = getLikedPostIdsUseCase;
         this.celebrityThresholdProperties = celebrityThresholdProperties;
         this.feedCacheProperties = feedCacheProperties;
+        this.dbFallbackPermits = new Semaphore(feedDegradeProperties.dbFallbackConcurrency());
     }
 
     @Override
     public FeedPage get(long userId, Cursor cursor, int size) {
+        List<PostRef> page;
+        try {
+            page = pageFromCache(userId, cursor, size);
+        } catch (CacheUnavailableException e) {
+            return pageFromDatabase(userId, cursor, size);
+        }
+        return assemble(userId, page, size);
+    }
+
+    /** 피드 캐시 없이 팔로잉 전원(celebrity 포함)의 글을 DB에서 바로 모은다. 결과 형식과 정렬 규칙은 같다. */
+    private FeedPage pageFromDatabase(long userId, Cursor cursor, int size) {
+        if (!dbFallbackPermits.tryAcquire()) {
+            throw ApiException.serviceUnavailable("FEED_TEMPORARILY_UNAVAILABLE",
+                    "피드를 일시적으로 불러올 수 없습니다. 잠시 후 다시 시도해 주세요");
+        }
+        try {
+            List<Long> authorIds = getFollowingIdsUseCase.followingIds(userId);
+            return assemble(userId, getRecentPostRefsByAuthorsUseCase.recentByAuthors(authorIds, cursor, size), size);
+        } finally {
+            dbFallbackPermits.release();
+        }
+    }
+
+    private List<PostRef> pageFromCache(long userId, Cursor cursor, int size) {
+        // 피드 캐시를 먼저 확인한다 — 쓸 수 없으면 아래의 celebrity 판정(캐시 miss면 DB 조인)은 낭비다
+        boolean feedCached = feedCachePort.exists(userId);
         List<Long> celebrityIds = getCelebrityFolloweesUseCase.celebrityFolloweeIds(
                 userId, celebrityThresholdProperties.celebrityThreshold());
 
-        if (!feedCachePort.exists(userId)) {
+        if (!feedCached) {
             rebuildFeedCache(userId, celebrityIds);
         }
 
@@ -98,11 +135,13 @@ public class GetFeedService implements GetFeedUseCase {
         pushed.forEach(ref -> merged.put(ref.postId(), ref));
         celebrity.forEach(ref -> merged.putIfAbsent(ref.postId(), ref));
 
-        List<PostRef> page = merged.values().stream()
+        return merged.values().stream()
                 .sorted(NEWEST_FIRST)
                 .limit(size)
                 .toList();
+    }
 
+    private FeedPage assemble(long userId, List<PostRef> page, int size) {
         // 2) 확정된 글만 본문·작성자·좋아요 여부를 채운다 — 종류별로 한 번씩 묶어서 조회한다.
         List<Long> pageIds = page.stream().map(PostRef::postId).toList();
         List<PostView> views = getPostsByIdsUseCase.list(pageIds);

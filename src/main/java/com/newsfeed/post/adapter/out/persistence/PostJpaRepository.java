@@ -27,6 +27,16 @@ interface PostJpaRepository extends JpaRepository<PostJpaEntity, Long> {
     @Query("select p from PostJpaEntity p where p.authorId in :authorIds order by p.createdAt desc, p.id desc")
     List<PostJpaEntity> findRecentByAuthors(@Param("authorIds") List<Long> authorIds, Pageable pageable);
 
+    // 피드 캐시를 쓸 수 없을 때의 대체 조회(fanout-on-read). 위와 같은 filesort 비용이 있어 호출 측이
+    // 동시 실행 수를 제한한다.
+    @Query("select p from PostJpaEntity p where p.authorId in :authorIds "
+            + "and (p.createdAt < :cursorAt or (p.createdAt = :cursorAt and p.id < :cursorId)) "
+            + "order by p.createdAt desc, p.id desc")
+    List<PostJpaEntity> findRecentByAuthorsBefore(@Param("authorIds") List<Long> authorIds,
+                                                  @Param("cursorAt") Instant cursorAt,
+                                                  @Param("cursorId") long cursorId,
+                                                  Pageable pageable);
+
     @Modifying
     @Query("update PostJpaEntity p set p.likeCount = p.likeCount + :delta where p.id = :postId")
     int incrementLikeCount(@Param("postId") long postId, @Param("delta") int delta);

@@ -146,6 +146,7 @@ X-USER-ID: 2
 ```
 
 - 응답 `200 OK`
+- `503 FEED_TEMPORARILY_UNAVAILABLE`: 피드 캐시(Redis) 장애 중 DB에서 피드를 조립하는 요청이 상한을 넘었을 때. 잠시 후 재시도한다
 
 ```json
 {

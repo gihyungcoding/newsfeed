@@ -131,7 +131,7 @@ curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'    # likeCount=1, replyCount=
 ./gradlew test      # Docker 필요 (Testcontainers가 MySQL·Redis·Kafka를 띄움)
 ```
 
-**119개 테스트, 모두 통과.**
+**124개 테스트, 모두 통과.**
 
 | 종류 | 대상 |
 |------|------|
@@ -141,10 +141,12 @@ curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'    # likeCount=1, replyCount=
 | 시간·경계 시나리오 | 캐시 TTL 만료 후의 쓰기·재구성(키 삭제로 재현), 같은 밀리초 항목의 페이지 경계(created_at 정렬로 재현) |
 | 장애 주입·중복 전달 | Kafka 발행 1회 실패 후에도 팔로워 피드 도착(outbox 재시도), 팬아웃 반복 실패 시 DLT 적재, 같은 이벤트 재처리·상한 밖 지연 중복에도 피드 불변 |
 | 재시도 안전성 | 같은 Idempotency-Key의 순차·동시 재시도에 글·답글 1개, 키를 다른 본문에 재사용하면 422 |
+| Redis 장애 | 테스트 Redis를 실제로 `docker pause`한 채 API 정상 응답, 복구 후 장애 중 글의 팬아웃·갱신을 놓친 캐시 정리, 팬아웃이 DLT로 버려지지 않음 |
 
 테스트 밖의 측정·장애 주입 도구도 저장소에 있습니다.
 
 - `perf/` — k6 피드 조회 부하 테스트, 요청당 Redis 명령·SQL 수 집계 ([케이스 03](docs/case-studies/03-feed-read-path-round-trips.md))
+- `fault-injection/redis-down.sh` — Redis를 멈추거나(`stop`) 동결(`pause`)한 채 주요 API의 응답과 복구 후 반영 여부 확인 ([케이스 07](docs/case-studies/07-redis-outage-total-failure.md))
 - `fault-injection/kafka-down.sh` — 브로커를 내린 채 글을 쓰고 복구 후 팔로워 피드 도착 여부 확인, 앱 강제 종료 옵션 ([케이스 05](docs/case-studies/05-post-created-event-loss.md))
 
 ## 케이스 스터디
@@ -159,6 +161,7 @@ curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'    # likeCount=1, replyCount=
 | [04](docs/case-studies/04-celebrity-followees-per-request-join.md) | 피드를 열 때마다 실행되던 celebrity 판정 조인 | 케이스 03 측정의 잔여 항목 | stale의 영향 범위 분석(과다는 중복 제거, 누락은 TTL만큼 지연), 빈 결과를 캐싱하는 형태 선택, 우연히 통과하는 무효화 테스트 — 조인이 피드 QPS가 아닌 활성 사용자/TTL에 비례 |
 | [05](docs/case-studies/05-post-created-event-loss.md) | 브로커가 잠깐 내려간 사이 쓴 글이 팔로워 피드에 영영 들어가지 않음 | 장애 주입 | "유실 확률이 낮다"는 판단의 검증(상관된 장애, 요청 77초 블록), dual write와 Transactional Outbox(SKIP LOCKED 릴레이, MANDATORY 전파), 소비 측 백오프 재시도 + DLT |
 | [06](docs/case-studies/06-create-retry-idempotency-key.md) | 응답을 못 받은 클라이언트가 재시도하면 같은 글이 두 번 올라감 | 케이스 05 리뷰 → 재현 테스트 | 메시지 중복과 요청 중복의 구분, 멱등키를 리소스와 같은 트랜잭션에 먼저 INSERT해 동시 요청을 PK 잠금으로 직렬화, REPEATABLE READ 스냅샷과 FOR SHARE 잠금 읽기 |
+| [07](docs/case-studies/07-redis-outage-total-failure.md) | 캐시(Redis)가 멈추면 서비스 전체가 멈춤 | 장애 주입 | 60초 기본 타임아웃과 첫 관문(처리율 제한)·헬스 체크의 숨은 의존, 기능별 장애 시 동작(fail-open·DB 대체·bulkhead), 서킷 브레이커, 갱신을 놓친 캐시는 복구 후 삭제, 메시지 결함과 인프라 장애의 재시도 정책 분리 |
 
 ## 개발 중 실제로 겪고 해결한 문제들
 

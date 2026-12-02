@@ -2,6 +2,7 @@ package com.newsfeed.fanout.adapter.out.redis;
 
 import com.newsfeed.common.cache.CollectionCacheScripts;
 import com.newsfeed.common.cache.JitteredTtl;
+import com.newsfeed.common.cache.RedisGuard;
 import com.newsfeed.common.cache.RedisKeys;
 import com.newsfeed.common.cache.SortableMember;
 import com.newsfeed.fanout.application.port.out.FeedCacheWritePort;
@@ -23,15 +24,24 @@ import java.util.List;
 class FeedCacheWriteRedisAdapter implements FeedCacheWritePort {
 
     private final StringRedisTemplate redisTemplate;
+    private final RedisGuard guard;
     private final FeedCacheProperties feedCacheProperties;
 
-    FeedCacheWriteRedisAdapter(StringRedisTemplate redisTemplate, FeedCacheProperties feedCacheProperties) {
+    FeedCacheWriteRedisAdapter(StringRedisTemplate redisTemplate, RedisGuard guard, FeedCacheProperties feedCacheProperties) {
         this.redisTemplate = redisTemplate;
+        this.guard = guard;
         this.feedCacheProperties = feedCacheProperties;
     }
 
     @Override
     public void pushToFeeds(List<Long> followerIds, long postId, long createdAtEpochMillis) {
+        guard.require(() -> {
+            pushToFeedsDirect(followerIds, postId, createdAtEpochMillis);
+            return null;
+        });
+    }
+
+    private void pushToFeedsDirect(List<Long> followerIds, long postId, long createdAtEpochMillis) {
         Duration ttl = JitteredTtl.of(Duration.ofDays(feedCacheProperties.cacheTtlDays()), 0.1);
         CollectionCacheScripts.zsetAddIfPresent(redisTemplate,
                 followerIds.stream().map(RedisKeys::feed).toList(),

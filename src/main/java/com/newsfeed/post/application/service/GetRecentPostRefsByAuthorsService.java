@@ -1,5 +1,6 @@
 package com.newsfeed.post.application.service;
 
+import com.newsfeed.common.pagination.Cursor;
 import com.newsfeed.post.application.port.in.GetRecentPostRefsByAuthorsUseCase;
 import com.newsfeed.post.application.port.in.PostRef;
 import com.newsfeed.post.application.port.out.PostRepositoryPort;
@@ -18,10 +19,15 @@ public class GetRecentPostRefsByAuthorsService implements GetRecentPostRefsByAut
 
     @Override
     public List<PostRef> recentByAuthors(List<Long> authorIds, int limit) {
+        return recentByAuthors(authorIds, null, limit);
+    }
+
+    @Override
+    public List<PostRef> recentByAuthors(List<Long> authorIds, Cursor cursor, int limit) {
         if (authorIds.isEmpty()) {
             return List.of();
         }
-        return postRepository.findRecentByAuthors(authorIds, limit).stream()
+        return postRepository.findRecentByAuthors(authorIds, cursor, limit).stream()
                 .map(post -> new PostRef(post.id(), post.createdAt().toEpochMilli()))
                 .toList();
     }

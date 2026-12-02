@@ -1,5 +1,6 @@
 package com.newsfeed.fanout.adapter.in.messaging;
 
+import com.newsfeed.common.cache.CacheUnavailableException;
 import com.newsfeed.common.messaging.Topics;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.common.TopicPartition;
@@ -10,6 +11,8 @@ import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
 import org.springframework.kafka.listener.DefaultErrorHandler;
 import org.springframework.kafka.support.ExponentialBackOffWithMaxRetries;
+import org.springframework.util.backoff.BackOff;
+import org.springframework.util.backoff.ExponentialBackOff;
 import tools.jackson.core.JacksonException;
 
 /**
@@ -29,7 +32,7 @@ public class FanoutConsumerErrorConfig {
     public static final String POST_CREATED_DLT = Topics.POST_CREATED + ".DLT";
 
     @Bean
-    DefaultErrorHandler fanoutErrorHandler(KafkaTemplate<String, String> kafkaTemplate) {
+    DefaultErrorHandler fanoutErrorHandler(KafkaTemplate<String, String> kafkaTemplate, FanoutInfraRetryProperties infraRetry) {
         DeadLetterPublishingRecoverer recoverer = new DeadLetterPublishingRecoverer(kafkaTemplate,
                 (record, e) -> new TopicPartition(POST_CREATED_DLT, record.partition()));
         ExponentialBackOffWithMaxRetries backOff = new ExponentialBackOffWithMaxRetries(5);
@@ -38,7 +41,27 @@ public class FanoutConsumerErrorConfig {
         backOff.setMaxInterval(5_000);
         DefaultErrorHandler handler = new DefaultErrorHandler(recoverer, backOff);
         handler.addNotRetryableExceptions(JacksonException.class);
+        // 피드 캐시(Redis) 장애는 메시지의 문제가 아니다. 12.5초 만에 DLT로 보내면 장애 구간에 쓴 글이
+        // 모두 DLT에 쌓이고 피드에서 빠진다 — 복구될 때까지 간격을 늘려 가며 계속 기다린다. 이 파티션의
+        // 다음 메시지들도 함께 기다리지만, 어차피 같은 이유로 실패할 메시지들이다.
+        handler.setBackOffFunction((record, e) -> causedBy(e, CacheUnavailableException.class)
+                ? infrastructureBackOff(infraRetry) : null);
         return handler;
+    }
+
+    private static BackOff infrastructureBackOff(FanoutInfraRetryProperties infraRetry) {
+        ExponentialBackOff backOff = new ExponentialBackOff(infraRetry.initialInterval().toMillis(), 2.0);
+        backOff.setMaxInterval(infraRetry.maxInterval().toMillis()); // max.poll.interval.ms(5분)보다 충분히 짧게
+        return backOff; // 횟수 제한 없음
+    }
+
+    private static boolean causedBy(Throwable e, Class<? extends Throwable> type) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (type.isInstance(t)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** DLT는 원본과 같은 파티션 번호로 보내므로 파티션 수를 맞춘다. */

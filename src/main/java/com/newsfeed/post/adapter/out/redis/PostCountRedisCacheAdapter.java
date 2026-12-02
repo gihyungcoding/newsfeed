@@ -2,6 +2,7 @@ package com.newsfeed.post.adapter.out.redis;
 
 import com.newsfeed.common.cache.HashBatch;
 import com.newsfeed.common.cache.JitteredTtl;
+import com.newsfeed.common.cache.RedisGuard;
 import com.newsfeed.common.cache.RedisKeys;
 import com.newsfeed.post.application.port.out.PostCountCachePort;
 import com.newsfeed.post.domain.PostCounts;
@@ -22,13 +23,19 @@ class PostCountRedisCacheAdapter implements PostCountCachePort {
     private static final Duration BASE_TTL = Duration.ofHours(1);
 
     private final StringRedisTemplate redisTemplate;
+    private final RedisGuard guard;
 
-    PostCountRedisCacheAdapter(StringRedisTemplate redisTemplate) {
+    PostCountRedisCacheAdapter(StringRedisTemplate redisTemplate, RedisGuard guard) {
         this.redisTemplate = redisTemplate;
+        this.guard = guard;
     }
 
     @Override
     public Map<Long, PostCounts> findAll(Collection<Long> postIds) {
+        return guard.read(() -> findAllDirect(postIds), Map.of());
+    }
+
+    private Map<Long, PostCounts> findAllDirect(Collection<Long> postIds) {
         List<Long> ids = List.copyOf(postIds);
         List<Map<Object, Object>> hashes = HashBatch.getAll(redisTemplate, ids.stream().map(RedisKeys::postCounts).toList());
         Map<Long, PostCounts> found = new HashMap<>();
@@ -45,6 +52,10 @@ class PostCountRedisCacheAdapter implements PostCountCachePort {
 
     @Override
     public void saveAll(Map<Long, PostCounts> counts) {
+        guard.fill(() -> saveAllDirect(counts));
+    }
+
+    private void saveAllDirect(Map<Long, PostCounts> counts) {
         Map<String, Map<String, String>> entries = new LinkedHashMap<>();
         counts.forEach((postId, c) -> entries.put(RedisKeys.postCounts(postId), Map.of(
                 "likes", String.valueOf(c.likeCount()),
@@ -54,6 +65,10 @@ class PostCountRedisCacheAdapter implements PostCountCachePort {
 
     @Override
     public void incrementIfPresent(long postId, int likeDelta, int replyDelta) {
+        guard.update(() -> incrementIfPresentDirect(postId, likeDelta, replyDelta), List.of(RedisKeys.postCounts(postId)));
+    }
+
+    private void incrementIfPresentDirect(long postId, int likeDelta, int replyDelta) {
         String key = RedisKeys.postCounts(postId);
         if (!Boolean.TRUE.equals(redisTemplate.hasKey(key))) {
             return;

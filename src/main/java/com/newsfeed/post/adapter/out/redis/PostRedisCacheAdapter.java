@@ -2,6 +2,7 @@ package com.newsfeed.post.adapter.out.redis;
 
 import com.newsfeed.common.cache.HashBatch;
 import com.newsfeed.common.cache.JitteredTtl;
+import com.newsfeed.common.cache.RedisGuard;
 import com.newsfeed.common.cache.RedisKeys;
 import com.newsfeed.post.application.port.out.PostCachePort;
 import com.newsfeed.post.domain.Post;
@@ -26,13 +27,19 @@ class PostRedisCacheAdapter implements PostCachePort {
     private static final Duration BASE_TTL = Duration.ofHours(1);
 
     private final StringRedisTemplate redisTemplate;
+    private final RedisGuard guard;
 
-    PostRedisCacheAdapter(StringRedisTemplate redisTemplate) {
+    PostRedisCacheAdapter(StringRedisTemplate redisTemplate, RedisGuard guard) {
         this.redisTemplate = redisTemplate;
+        this.guard = guard;
     }
 
     @Override
     public Map<Long, Post> findAll(Collection<Long> postIds) {
+        return guard.read(() -> findAllDirect(postIds), Map.of());
+    }
+
+    private Map<Long, Post> findAllDirect(Collection<Long> postIds) {
         List<Long> ids = List.copyOf(postIds);
         List<Map<Object, Object>> hashes = HashBatch.getAll(redisTemplate, ids.stream().map(RedisKeys::post).toList());
         Map<Long, Post> found = new HashMap<>();
@@ -52,6 +59,10 @@ class PostRedisCacheAdapter implements PostCachePort {
 
     @Override
     public void saveAll(List<Post> posts) {
+        guard.fill(() -> saveAllDirect(posts));
+    }
+
+    private void saveAllDirect(List<Post> posts) {
         Map<String, Map<String, String>> entries = new LinkedHashMap<>();
         for (Post post : posts) {
             entries.put(RedisKeys.post(post.id()), Map.of(

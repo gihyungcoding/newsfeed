@@ -47,6 +47,15 @@ class PostPersistenceAdapter implements PostRepositoryPort {
     }
 
     @Override
+    public List<Post> findRecentByAuthors(List<Long> authorIds, Cursor cursor, int limit) {
+        if (cursor == null) {
+            return findRecentByAuthors(authorIds, limit);
+        }
+        return postJpaRepository.findRecentByAuthorsBefore(authorIds, cursor.createdAt(), cursor.id(), PageRequest.of(0, limit))
+                .stream().map(PostJpaEntity::toDomain).toList();
+    }
+
+    @Override
     public List<Post> findAllByIds(List<Long> postIds) {
         return postJpaRepository.findAllById(postIds).stream().map(PostJpaEntity::toDomain).toList();
     }

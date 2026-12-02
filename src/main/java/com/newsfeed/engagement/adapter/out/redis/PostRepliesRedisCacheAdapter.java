@@ -3,6 +3,7 @@ package com.newsfeed.engagement.adapter.out.redis;
 import com.newsfeed.common.cache.CollectionCacheScripts;
 import com.newsfeed.common.cache.CollectionCacheScripts.ScoredMember;
 import com.newsfeed.common.cache.JitteredTtl;
+import com.newsfeed.common.cache.RedisGuard;
 import com.newsfeed.common.cache.RedisKeys;
 import com.newsfeed.common.cache.SortableMember;
 import com.newsfeed.engagement.application.port.out.PostRepliesCachePort;
@@ -20,19 +21,29 @@ class PostRepliesRedisCacheAdapter implements PostRepliesCachePort {
     private static final Duration BASE_TTL = Duration.ofHours(1);
 
     private final StringRedisTemplate redisTemplate;
+    private final RedisGuard guard;
 
-    PostRepliesRedisCacheAdapter(StringRedisTemplate redisTemplate) {
+    PostRepliesRedisCacheAdapter(StringRedisTemplate redisTemplate, RedisGuard guard) {
         this.redisTemplate = redisTemplate;
+        this.guard = guard;
     }
 
     @Override
     public void pushIfPresent(long postId, long replyId, long createdAtEpochMillis) {
+        guard.update(() -> pushIfPresentDirect(postId, replyId, createdAtEpochMillis), List.of(RedisKeys.postReplies(postId)));
+    }
+
+    private void pushIfPresentDirect(long postId, long replyId, long createdAtEpochMillis) {
         CollectionCacheScripts.zsetAddIfPresent(redisTemplate, List.of(RedisKeys.postReplies(postId)),
                 SortableMember.encode(replyId), createdAtEpochMillis, CAPACITY, JitteredTtl.of(BASE_TTL, 0.1));
     }
 
     @Override
     public void fillIfAbsent(long postId, List<Entry> entries) {
+        guard.fill(() -> fillIfAbsentDirect(postId, entries));
+    }
+
+    private void fillIfAbsentDirect(long postId, List<Entry> entries) {
         CollectionCacheScripts.zsetFillIfAbsent(redisTemplate, RedisKeys.postReplies(postId),
                 entries.stream().map(e -> new ScoredMember(SortableMember.encode(e.replyId()), e.createdAtEpochMillis())).toList(),
                 CAPACITY, JitteredTtl.of(BASE_TTL, 0.1));
@@ -40,6 +51,10 @@ class PostRepliesRedisCacheAdapter implements PostRepliesCachePort {
 
     @Override
     public List<Long> recentReplyIds(long postId, int limit) {
+        return guard.read(() -> recentReplyIdsDirect(postId, limit), List.of());
+    }
+
+    private List<Long> recentReplyIdsDirect(long postId, int limit) {
         Set<String> members = redisTemplate.opsForZSet().reverseRange(RedisKeys.postReplies(postId), 0, limit - 1);
         if (members == null) {
             return List.of();

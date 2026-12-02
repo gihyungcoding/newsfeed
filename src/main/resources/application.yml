@@ -16,6 +16,10 @@ spring:
     redis:
       host: localhost
       port: 6379
+      # 기본값(명령 타임아웃 60초)이면 Redis 장애 시 모든 요청이 60초씩 멈췄다 (docs/case-studies/07).
+      # 캐시 조회는 1ms 안팎이므로 300ms면 정상 지연을 충분히 덮는다.
+      timeout: 300ms
+      connect-timeout: 300ms
       # 일반 명령은 Lettuce 공유 커넥션 하나로 다중화되지만, 파이프라인은 전용 커넥션이 필요하다.
       # 풀이 없으면 파이프라인 호출마다 TCP 연결을 새로 열고 닫는다 — 부하 테스트에서 연결 생성이
       # 몰려 실패했다 (docs/case-studies/03). max-wait를 둬서 풀이 마르면 무한 대기 대신 빨리 실패한다.
@@ -52,14 +56,31 @@ management:
     web:
       exposure:
         include: health,info
+  endpoint:
+    health:
+      group:
+        # 로드밸런서·오케스트레이터는 readiness를 본다. Redis는 장애가 나도 성능이 떨어진 채로 서비스할 수
+        # 있으므로 빼고, 없으면 아무것도 못 하는 DB만 넣는다 — Redis 장애로 전 인스턴스가 빠지지 않게 한다.
+        readiness:
+          include: readinessState,db
 
 newsfeed:
+  redis:
+    guard:                       # Redis 서킷 브레이커 (RedisGuard)
+      wait-in-open-state: 5s     # 열린 뒤 다시 시도하기까지
+      minimum-calls: 10
+      max-pending-invalidations: 100000
   fanout:
+    infra-retry:                 # 피드 캐시 장애 중 팬아웃 재시도 — DLT로 보내지 않고 복구까지 기다린다
+      initial-interval: 1s
+      max-interval: 30s
     celebrity-threshold: 1000    # 팔로워 수가 이 값을 넘으면 팬아웃 생략 (pull로 전환)
     follower-batch-size: 1000    # 팬아웃 시 팔로워 조회 페이지 크기
   feed:                          # 피드 캐시(feed:{userId}) 정책 — 팬아웃(쓰기)과 피드 재구성(읽기)이 함께 쓴다
     cache-ttl-days: 30
     max-size: 500                # Sorted Set 상한
+    degrade:
+      db-fallback-concurrency: 8  # Redis 장애 중 DB로 피드를 조립하는 동시 요청 상한 (커넥션 풀 10보다 작게)
   rate-limit:
     requests-per-second: 50
   idempotency:                   # 글·답글 작성의 Idempotency-Key
