@@ -8,6 +8,9 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.kafka.config.TopicBuilder;
 import org.springframework.kafka.core.KafkaTemplate;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import org.springframework.kafka.listener.ConsumerRecordRecoverer;
 import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
 import org.springframework.kafka.listener.DefaultErrorHandler;
 import org.springframework.kafka.support.ExponentialBackOffWithMaxRetries;
@@ -32,9 +35,17 @@ public class FanoutConsumerErrorConfig {
     public static final String POST_CREATED_DLT = Topics.POST_CREATED + ".DLT";
 
     @Bean
-    DefaultErrorHandler fanoutErrorHandler(KafkaTemplate<String, String> kafkaTemplate, FanoutInfraRetryProperties infraRetry) {
-        DeadLetterPublishingRecoverer recoverer = new DeadLetterPublishingRecoverer(kafkaTemplate,
+    DefaultErrorHandler fanoutErrorHandler(KafkaTemplate<String, String> kafkaTemplate, FanoutInfraRetryProperties infraRetry,
+                                           MeterRegistry meterRegistry) {
+        DeadLetterPublishingRecoverer deadLetter = new DeadLetterPublishingRecoverer(kafkaTemplate,
                 (record, e) -> new TopicPartition(POST_CREATED_DLT, record.partition()));
+        // DLT에 들어간 메시지 = 팔로워 피드에 빠진 글. 0이 아니면 사람이 봐야 한다
+        Counter deadLettered = Counter.builder("newsfeed.fanout.dead.letter")
+                .description("재시도로도 처리하지 못해 DLT로 옮긴 팬아웃 메시지 수").register(meterRegistry);
+        ConsumerRecordRecoverer recoverer = (record, e) -> {
+            deadLetter.accept(record, e);
+            deadLettered.increment();
+        };
         ExponentialBackOffWithMaxRetries backOff = new ExponentialBackOffWithMaxRetries(5);
         backOff.setInitialInterval(500);
         backOff.setMultiplier(2.0);

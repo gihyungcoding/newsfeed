@@ -20,6 +20,8 @@ import com.newsfeed.user.application.port.in.GetFollowingIdsUseCase;
 import com.newsfeed.user.application.port.in.GetUserSummaryUseCase;
 import org.springframework.stereotype.Service;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Instant;
 import java.util.concurrent.Semaphore;
 import java.util.Comparator;
@@ -55,6 +57,8 @@ public class GetFeedService implements GetFeedUseCase {
     private final CelebrityThresholdProperties celebrityThresholdProperties;
     private final FeedCacheProperties feedCacheProperties;
     private final Semaphore dbFallbackPermits;
+    private final Counter servedFromDatabase;
+    private final Counter rejected;
 
     public GetFeedService(FeedCachePort feedCachePort,
                           GetCelebrityFolloweesUseCase getCelebrityFolloweesUseCase,
@@ -66,7 +70,8 @@ public class GetFeedService implements GetFeedUseCase {
                           GetLikedPostIdsUseCase getLikedPostIdsUseCase,
                           CelebrityThresholdProperties celebrityThresholdProperties,
                           FeedCacheProperties feedCacheProperties,
-                          FeedDegradeProperties feedDegradeProperties) {
+                          FeedDegradeProperties feedDegradeProperties,
+                          MeterRegistry meterRegistry) {
         this.feedCachePort = feedCachePort;
         this.getCelebrityFolloweesUseCase = getCelebrityFolloweesUseCase;
         this.getFollowingIdsUseCase = getFollowingIdsUseCase;
@@ -78,6 +83,11 @@ public class GetFeedService implements GetFeedUseCase {
         this.celebrityThresholdProperties = celebrityThresholdProperties;
         this.feedCacheProperties = feedCacheProperties;
         this.dbFallbackPermits = new Semaphore(feedDegradeProperties.dbFallbackConcurrency());
+        // 피드 캐시 장애 중의 동작 — db: DB에서 조립해 응답, rejected: 동시 실행 상한 초과로 503
+        this.servedFromDatabase = Counter.builder("newsfeed.feed.degraded").tag("result", "db")
+                .description("피드 캐시를 쓸 수 없어 대체 경로로 처리한 피드 조회").register(meterRegistry);
+        this.rejected = Counter.builder("newsfeed.feed.degraded").tag("result", "rejected")
+                .description("피드 캐시를 쓸 수 없어 대체 경로로 처리한 피드 조회").register(meterRegistry);
     }
 
     @Override
@@ -94,9 +104,11 @@ public class GetFeedService implements GetFeedUseCase {
     /** 피드 캐시 없이 팔로잉 전원(celebrity 포함)의 글을 DB에서 바로 모은다. 결과 형식과 정렬 규칙은 같다. */
     private FeedPage pageFromDatabase(long userId, Cursor cursor, int size) {
         if (!dbFallbackPermits.tryAcquire()) {
+            rejected.increment();
             throw ApiException.serviceUnavailable("FEED_TEMPORARILY_UNAVAILABLE",
                     "피드를 일시적으로 불러올 수 없습니다. 잠시 후 다시 시도해 주세요");
         }
+        servedFromDatabase.increment();
         try {
             List<Long> authorIds = getFollowingIdsUseCase.followingIds(userId);
             return assemble(userId, getRecentPostRefsByAuthorsUseCase.recentByAuthors(authorIds, cursor, size), size);

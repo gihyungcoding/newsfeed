@@ -54,5 +54,35 @@ services:
       timeout: 10s
       retries: 12
 
+  # 관측성 (선택): docker compose --profile observability up -d
+  # 앱은 호스트에서 실행하므로 Prometheus는 host.docker.internal:8091(관리 포트)을 수집한다.
+  prometheus:
+    image: prom/prometheus:v3.1.0
+    container_name: newsfeed-prometheus
+    profiles: ["observability"]
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./observability/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # Linux에서도 호스트의 앱에 닿도록
+
+  grafana:
+    image: grafana/grafana:11.4.0
+    container_name: newsfeed-grafana
+    profiles: ["observability"]
+    ports:
+      - "3000:3000"
+    environment:
+      # 로컬 실증용: 로그인 없이 대시보드 열람(Viewer). 운영에서는 끈다
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      - prometheus
+
 volumes:
   mysql-data:

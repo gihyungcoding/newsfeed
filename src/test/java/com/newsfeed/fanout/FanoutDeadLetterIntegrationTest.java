@@ -3,6 +3,7 @@ package com.newsfeed.fanout;
 import com.newsfeed.TestcontainersConfiguration;
 import com.newsfeed.fanout.adapter.in.messaging.FanoutConsumerErrorConfig;
 import com.newsfeed.fanout.application.port.in.ProcessPostCreatedUseCase;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.junit.jupiter.api.Test;
@@ -20,6 +21,7 @@ import java.util.List;
 
 import static com.newsfeed.support.ApiFixtures.createPost;
 import static com.newsfeed.support.ApiFixtures.createUser;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
@@ -38,6 +40,8 @@ class FanoutDeadLetterIntegrationTest {
     MockMvc mockMvc;
     @Autowired
     ConsumerFactory<String, String> consumerFactory;
+    @Autowired
+    MeterRegistry meterRegistry;
 
     @MockitoSpyBean
     ProcessPostCreatedUseCase processPostCreatedUseCase;
@@ -53,6 +57,7 @@ class FanoutDeadLetterIntegrationTest {
             while (Instant.now().isBefore(deadline)) {
                 for (ConsumerRecord<String, String> record : consumer.poll(Duration.ofMillis(500))) {
                     if (record.value().contains("\"postId\":" + poisonPostId + ",")) {
+                        assertThat(meterRegistry.get("newsfeed.fanout.dead.letter").counter().count()).isGreaterThanOrEqualTo(1);
                         return;
                     }
                 }
