@@ -1,9 +1,12 @@
 package com.newsfeed.feed.application.service;
 
+import com.newsfeed.common.cache.CacheUnavailableException;
+import com.newsfeed.common.error.ApiException;
 import com.newsfeed.common.pagination.Cursor;
 import com.newsfeed.engagement.application.port.in.GetLikedPostIdsUseCase;
 import com.newsfeed.feed.CelebrityThresholdProperties;
 import com.newsfeed.feed.FeedCacheProperties;
+import com.newsfeed.feed.FeedDegradeProperties;
 import com.newsfeed.feed.application.port.in.GetFeedUseCase;
 import com.newsfeed.feed.application.port.out.FeedCachePort;
 import com.newsfeed.feed.domain.PushedPost;
@@ -27,10 +30,13 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -78,7 +84,8 @@ class GetFeedServiceTest {
         return new GetFeedService(feedCachePort, getCelebrityFolloweesUseCase, getFollowingIdsUseCase,
                 getRecentPostsByAuthorUseCase, getRecentPostRefsByAuthorsUseCase, getPostsByIdsUseCase,
                 getUserSummaryUseCase, getLikedPostIdsUseCase,
-                new CelebrityThresholdProperties(celebrityThreshold), new FeedCacheProperties(30, 500));
+                new CelebrityThresholdProperties(celebrityThreshold), new FeedCacheProperties(30, 500),
+                new FeedDegradeProperties(1));
     }
 
     /** 본문 저장소에 글을 넣고, celebrity pull이 돌려줄 참조를 만든다. */
@@ -205,5 +212,45 @@ class GetFeedServiceTest {
 
         assertThat(page.items()).extracting(GetFeedUseCase.FeedItem::postId).containsExactly(101L);
         assertThat(page.nextCursor()).isEqualTo(new Cursor(3000L, 100L)); // 다음 페이지가 끊기지 않는다
+    }
+
+    @Test
+    void 피드_캐시를_쓸_수_없으면_팔로잉_전원의_글을_DB에서_모아_같은_형식으로_돌려준다() {
+        given(feedCachePort.exists(1L)).willThrow(new CacheUnavailableException("down", null));
+        given(getFollowingIdsUseCase.followingIds(1L)).willReturn(List.of(2L, 9L));
+        post(100L, 2L, 3000L);
+        post(200L, 9L, 5000L); // celebrity도 같은 쿼리로 함께 모인다
+        given(getRecentPostRefsByAuthorsUseCase.recentByAuthors(List.of(2L, 9L), null, 20))
+                .willReturn(List.of(new PostRef(200L, 5000L), new PostRef(100L, 3000L)));
+
+        GetFeedUseCase.FeedPage page = service(1000).get(1L, null, 20);
+
+        assertThat(page.items()).extracting(GetFeedUseCase.FeedItem::postId).containsExactly(200L, 100L);
+        verify(getCelebrityFolloweesUseCase, never()).celebrityFolloweeIds(anyLong(), anyInt());
+    }
+
+    @Test
+    void DB_대체_조회가_상한만큼_진행_중이면_기다리지_않고_503을_돌려준다() throws Exception {
+        given(feedCachePort.exists(anyLong())).willThrow(new CacheUnavailableException("down", null));
+        CountDownLatch inFallback = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        given(getFollowingIdsUseCase.followingIds(1L)).willAnswer(inv -> {
+            inFallback.countDown();
+            release.await();
+            return List.of();
+        });
+        GetFeedService service = service(1000); // 상한 1
+
+        Thread first = new Thread(() -> service.get(1L, null, 20));
+        first.start();
+        inFallback.await();
+        try {
+            assertThatThrownBy(() -> service.get(2L, null, 20))
+                    .isInstanceOfSatisfying(ApiException.class,
+                            e -> assertThat(e.code()).isEqualTo("FEED_TEMPORARILY_UNAVAILABLE"));
+        } finally {
+            release.countDown();
+            first.join();
+        }
     }
 }

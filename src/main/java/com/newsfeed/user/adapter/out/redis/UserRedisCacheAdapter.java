@@ -2,6 +2,7 @@ package com.newsfeed.user.adapter.out.redis;
 
 import com.newsfeed.common.cache.HashBatch;
 import com.newsfeed.common.cache.JitteredTtl;
+import com.newsfeed.common.cache.RedisGuard;
 import com.newsfeed.common.cache.RedisKeys;
 import com.newsfeed.user.application.port.out.UserCachePort;
 import com.newsfeed.user.domain.User;
@@ -27,9 +28,11 @@ class UserRedisCacheAdapter implements UserCachePort {
     private static final Duration BASE_TTL = Duration.ofHours(1);
 
     private final StringRedisTemplate redisTemplate;
+    private final RedisGuard guard;
 
-    UserRedisCacheAdapter(StringRedisTemplate redisTemplate) {
+    UserRedisCacheAdapter(StringRedisTemplate redisTemplate, RedisGuard guard) {
         this.redisTemplate = redisTemplate;
+        this.guard = guard;
     }
 
     @Override
@@ -39,6 +42,10 @@ class UserRedisCacheAdapter implements UserCachePort {
 
     @Override
     public Map<Long, User> findAll(Collection<Long> userIds) {
+        return guard.read(() -> findAllDirect(userIds), Map.of());
+    }
+
+    private Map<Long, User> findAllDirect(Collection<Long> userIds) {
         List<Long> ids = List.copyOf(userIds);
         List<Map<Object, Object>> hashes = HashBatch.getAll(redisTemplate, ids.stream().map(RedisKeys::userProfile).toList());
         Map<Long, User> found = new HashMap<>();
@@ -62,6 +69,10 @@ class UserRedisCacheAdapter implements UserCachePort {
 
     @Override
     public void saveAll(List<User> users) {
+        guard.fill(() -> saveAllDirect(users));
+    }
+
+    private void saveAllDirect(List<User> users) {
         Map<String, Map<String, String>> entries = new LinkedHashMap<>();
         for (User user : users) {
             entries.put(RedisKeys.userProfile(user.id()), Map.of(

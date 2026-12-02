@@ -3,6 +3,7 @@ package com.newsfeed.feed.adapter.out.redis;
 import com.newsfeed.common.cache.CollectionCacheScripts;
 import com.newsfeed.common.cache.CollectionCacheScripts.ScoredMember;
 import com.newsfeed.common.cache.JitteredTtl;
+import com.newsfeed.common.cache.RedisGuard;
 import com.newsfeed.common.cache.RedisKeys;
 import com.newsfeed.common.cache.SortableMember;
 import com.newsfeed.common.pagination.Cursor;
@@ -37,15 +38,21 @@ class FeedCacheRedisAdapter implements FeedCachePort {
             Comparator.comparingLong(PushedPost::createdAtEpochMillis).thenComparingLong(PushedPost::postId).reversed();
 
     private final StringRedisTemplate redisTemplate;
+    private final RedisGuard guard;
     private final FeedCacheProperties feedCacheProperties;
 
-    FeedCacheRedisAdapter(StringRedisTemplate redisTemplate, FeedCacheProperties feedCacheProperties) {
+    FeedCacheRedisAdapter(StringRedisTemplate redisTemplate, RedisGuard guard, FeedCacheProperties feedCacheProperties) {
         this.redisTemplate = redisTemplate;
+        this.guard = guard;
         this.feedCacheProperties = feedCacheProperties;
     }
 
     @Override
     public List<PushedPost> readPushed(long userId, Cursor cursor, int size) {
+        return guard.require(() -> readPushedDirect(userId, cursor, size));
+    }
+
+    private List<PushedPost> readPushedDirect(long userId, Cursor cursor, int size) {
         String key = RedisKeys.feed(userId);
         ZSetOperations<String, String> zset = redisTemplate.opsForZSet();
         Set<ZSetOperations.TypedTuple<String>> tuples;
@@ -70,11 +77,19 @@ class FeedCacheRedisAdapter implements FeedCachePort {
 
     @Override
     public boolean exists(long userId) {
+        return guard.require(() -> existsDirect(userId));
+    }
+
+    private boolean existsDirect(long userId) {
         return Boolean.TRUE.equals(redisTemplate.hasKey(RedisKeys.feed(userId)));
     }
 
     @Override
     public void fillIfAbsent(long userId, List<PushedPost> entries) {
+        guard.fill(() -> fillIfAbsentDirect(userId, entries));
+    }
+
+    private void fillIfAbsentDirect(long userId, List<PushedPost> entries) {
         CollectionCacheScripts.zsetFillIfAbsent(redisTemplate, RedisKeys.feed(userId),
                 entries.stream().map(e -> new ScoredMember(SortableMember.encode(e.postId()), e.createdAtEpochMillis())).toList(),
                 feedCacheProperties.maxSize(),

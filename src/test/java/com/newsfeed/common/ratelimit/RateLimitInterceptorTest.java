@@ -1,6 +1,8 @@
 package com.newsfeed.common.ratelimit;
 
 import com.newsfeed.common.auth.AuthInterceptor;
+import com.newsfeed.common.cache.RedisGuard;
+import com.newsfeed.common.cache.RedisGuardProperties;
 import com.newsfeed.common.error.ApiException;
 import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.Test;
@@ -9,8 +11,11 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+
+import java.time.Duration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -47,9 +52,20 @@ class RateLimitInterceptorTest {
     }
 
     @Test
+    void Redis를_쓸_수_없으면_제한하지_않고_통과시킨다() {
+        given(request.getAttribute(AuthInterceptor.USER_ID_ATTRIBUTE)).willReturn(1L);
+        given(redisTemplate.opsForValue()).willReturn(valueOperations);
+        given(valueOperations.increment(anyString())).willThrow(new RedisConnectionFailureException("down"));
+        RateLimitInterceptor interceptor = new RateLimitInterceptor(redisTemplate, guard(), limit(1));
+
+        // 보조 장치 때문에 모든 API가 막히는 것(fail-closed)이 더 큰 피해다
+        assertThat(interceptor.preHandle(request, null, null)).isTrue();
+    }
+
+    @Test
     void 비인증_요청은_제한하지_않는다() {
         given(request.getAttribute(AuthInterceptor.USER_ID_ATTRIBUTE)).willReturn(null);
-        RateLimitInterceptor interceptor = new RateLimitInterceptor(redisTemplate, limit(1));
+        RateLimitInterceptor interceptor = new RateLimitInterceptor(redisTemplate, guard(), limit(1));
 
         assertThat(interceptor.preHandle(request, null, null)).isTrue();
     }
@@ -58,7 +74,11 @@ class RateLimitInterceptorTest {
         given(request.getAttribute(AuthInterceptor.USER_ID_ATTRIBUTE)).willReturn(1L);
         given(redisTemplate.opsForValue()).willReturn(valueOperations);
         given(valueOperations.increment(anyString())).willReturn(currentCount);
-        return new RateLimitInterceptor(redisTemplate, props);
+        return new RateLimitInterceptor(redisTemplate, guard(), props);
+    }
+
+    private RedisGuard guard() {
+        return new RedisGuard(redisTemplate, new RedisGuardProperties(Duration.ofSeconds(5), 10, 1000));
     }
 
     private RateLimitProperties limit(int requestsPerSecond) {

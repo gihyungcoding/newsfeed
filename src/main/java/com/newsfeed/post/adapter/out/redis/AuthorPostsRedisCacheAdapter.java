@@ -3,6 +3,7 @@ package com.newsfeed.post.adapter.out.redis;
 import com.newsfeed.common.cache.CollectionCacheScripts;
 import com.newsfeed.common.cache.CollectionCacheScripts.ScoredMember;
 import com.newsfeed.common.cache.JitteredTtl;
+import com.newsfeed.common.cache.RedisGuard;
 import com.newsfeed.common.cache.RedisKeys;
 import com.newsfeed.common.cache.SortableMember;
 import com.newsfeed.post.application.port.out.AuthorPostsCachePort;
@@ -21,19 +22,29 @@ class AuthorPostsRedisCacheAdapter implements AuthorPostsCachePort {
     private static final Duration BASE_TTL = Duration.ofHours(1);
 
     private final StringRedisTemplate redisTemplate;
+    private final RedisGuard guard;
 
-    AuthorPostsRedisCacheAdapter(StringRedisTemplate redisTemplate) {
+    AuthorPostsRedisCacheAdapter(StringRedisTemplate redisTemplate, RedisGuard guard) {
         this.redisTemplate = redisTemplate;
+        this.guard = guard;
     }
 
     @Override
     public void pushIfPresent(long authorId, long postId, long createdAtEpochMillis) {
+        guard.update(() -> pushIfPresentDirect(authorId, postId, createdAtEpochMillis), List.of(RedisKeys.authorPosts(authorId)));
+    }
+
+    private void pushIfPresentDirect(long authorId, long postId, long createdAtEpochMillis) {
         CollectionCacheScripts.zsetAddIfPresent(redisTemplate, List.of(RedisKeys.authorPosts(authorId)),
                 SortableMember.encode(postId), createdAtEpochMillis, CAPACITY, JitteredTtl.of(BASE_TTL, 0.1));
     }
 
     @Override
     public void fillIfAbsent(long authorId, List<Entry> entries) {
+        guard.fill(() -> fillIfAbsentDirect(authorId, entries));
+    }
+
+    private void fillIfAbsentDirect(long authorId, List<Entry> entries) {
         CollectionCacheScripts.zsetFillIfAbsent(redisTemplate, RedisKeys.authorPosts(authorId),
                 entries.stream().map(e -> new ScoredMember(SortableMember.encode(e.postId()), e.createdAtEpochMillis())).toList(),
                 CAPACITY, JitteredTtl.of(BASE_TTL, 0.1));
@@ -41,6 +52,10 @@ class AuthorPostsRedisCacheAdapter implements AuthorPostsCachePort {
 
     @Override
     public List<Entry> recentEntries(long authorId, int limit) {
+        return guard.read(() -> recentEntriesDirect(authorId, limit), List.of());
+    }
+
+    private List<Entry> recentEntriesDirect(long authorId, int limit) {
         // rank 기준 상위 limit개(= score, 즉 작성시각이 가장 큰 쪽). score(작성시각)를 함께 돌려줘서
         // 호출자가 본문을 읽지 않고도 정렬·병합할 수 있게 한다. 순서는 호출자가 병합 시 다시 정렬한다.
         Set<ZSetOperations.TypedTuple<String>> tuples =

@@ -21,6 +21,9 @@ public interface PostRepositoryPort {
     /** 여러 작성자의 포스트를 작성시각 역순으로 최대 limit개 (피드 재구성용). */
     List<Post> findRecentByAuthors(List<Long> authorIds, int limit);
 
+    /** 여러 작성자의 포스트 중 cursor 뒤의 것을 (작성시각, id) 역순으로 최대 limit개. */
+    List<Post> findRecentByAuthors(List<Long> authorIds, Cursor cursor, int limit);
+
     /** 캐시 miss로 남은 ID들만 한 번의 IN 쿼리로 조회한다 (건별 findById 반복을 피한다). */
     List<Post> findAllByIds(List<Long> postIds);
 
