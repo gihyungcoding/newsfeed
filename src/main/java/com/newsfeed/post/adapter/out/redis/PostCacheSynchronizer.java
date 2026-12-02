@@ -4,6 +4,7 @@ import com.newsfeed.post.application.port.out.AuthorPostsCachePort;
 import com.newsfeed.post.application.port.out.PostCachePort;
 import com.newsfeed.post.domain.Post;
 import com.newsfeed.post.domain.event.PostCreatedEvent;
+import com.newsfeed.post.domain.event.PostDeletedEvent;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionalEventListener;
 
@@ -26,5 +27,11 @@ class PostCacheSynchronizer {
     void on(PostCreatedEvent event) {
         postCache.save(new Post(event.postId(), event.authorId(), event.content(), event.createdAt()));
         authorPostsCache.pushIfPresent(event.authorId(), event.postId(), event.createdAt().toEpochMilli());
+    }
+
+    @TransactionalEventListener
+    void on(PostDeletedEvent event) {
+        postCache.markDeleted(event.postId());
+        authorPostsCache.remove(event.authorId(), event.postId());
     }
 }

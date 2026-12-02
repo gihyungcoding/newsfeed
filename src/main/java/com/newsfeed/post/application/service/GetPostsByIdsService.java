@@ -44,8 +44,12 @@ public class GetPostsByIdsService implements GetPostsByIdsUseCase {
 
     private Map<Long, Post> resolvePosts(List<Long> postIds) {
         // 캐시 조회는 파이프라인 1왕복, miss만 모아 IN 쿼리 1번, 채우기도 파이프라인 1왕복
-        Map<Long, Post> resolved = new HashMap<>(postCache.findAll(postIds));
-        List<Long> missIds = postIds.stream().filter(id -> !resolved.containsKey(id)).toList();
+        PostCachePort.Lookup cached = postCache.findAll(postIds);
+        Map<Long, Post> resolved = new HashMap<>(cached.found());
+        // 삭제 표시가 있는 글은 DB를 볼 필요 없이 "없는 글"이다 — 피드에 남은 삭제 글마다 DB를 치지 않는다
+        List<Long> missIds = postIds.stream()
+                .filter(id -> !resolved.containsKey(id) && !cached.deleted().contains(id))
+                .toList();
         if (!missIds.isEmpty()) {
             List<Post> loaded = postRepository.findAllByIds(missIds);
             loaded.forEach(post -> resolved.put(post.id(), post));

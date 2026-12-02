@@ -24,8 +24,14 @@ public interface PostRepositoryPort {
     /** 여러 작성자의 포스트 중 cursor 뒤의 것을 (작성시각, id) 역순으로 최대 limit개. */
     List<Post> findRecentByAuthors(List<Long> authorIds, Cursor cursor, int limit);
 
-    /** 캐시 miss로 남은 ID들만 한 번의 IN 쿼리로 조회한다 (건별 findById 반복을 피한다). */
+    /** 캐시 miss로 남은 ID들만 한 번의 IN 쿼리로 조회한다 (건별 findById 반복을 피한다). 삭제된 글은 빠진다. */
     List<Post> findAllByIds(List<Long> postIds);
+
+    /** 삭제 여부와 관계없이 작성자를 찾는다 (삭제 권한 확인용). */
+    Optional<Long> findAuthorId(long postId);
+
+    /** 삭제 표시. 이미 삭제된 글이면 false. */
+    boolean markDeleted(long postId, Instant at);
 
     /** 여러 포스트의 횟수를 한 번의 IN 쿼리로 조회한다. 없는 id는 결과 Map에 없다. */
     Map<Long, PostCounts> findCountsByIds(List<Long> postIds);

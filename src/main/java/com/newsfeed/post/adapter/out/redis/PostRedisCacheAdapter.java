@@ -13,9 +13,11 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 포스트 콘텐츠 캐시 (post:{id}, Hash). content/authorId/createdAt처럼 발행 후 바뀌지 않는
@@ -25,6 +27,7 @@ import java.util.Map;
 class PostRedisCacheAdapter implements PostCachePort {
 
     private static final Duration BASE_TTL = Duration.ofHours(1);
+    private static final String DELETED = "deleted";
 
     private final StringRedisTemplate redisTemplate;
     private final RedisGuard guard;
@@ -35,21 +38,33 @@ class PostRedisCacheAdapter implements PostCachePort {
     }
 
     @Override
-    public Map<Long, Post> findAll(Collection<Long> postIds) {
-        return guard.read(() -> findAllDirect(postIds), Map.of());
+    public Lookup findAll(Collection<Long> postIds) {
+        return guard.read(() -> findAllDirect(postIds), Lookup.empty());
     }
 
-    private Map<Long, Post> findAllDirect(Collection<Long> postIds) {
+    private Lookup findAllDirect(Collection<Long> postIds) {
         List<Long> ids = List.copyOf(postIds);
         List<Map<Object, Object>> hashes = HashBatch.getAll(redisTemplate, ids.stream().map(RedisKeys::post).toList());
         Map<Long, Post> found = new HashMap<>();
+        Set<Long> deleted = new HashSet<>();
         for (int i = 0; i < ids.size(); i++) {
             Map<Object, Object> fields = hashes.get(i);
-            if (!fields.isEmpty()) {
+            if (fields.containsKey(DELETED)) {
+                deleted.add(ids.get(i)); // 삭제 직후 경쟁하던 채우기가 본문 필드를 더했어도 삭제가 우선
+            } else if (!fields.isEmpty()) {
                 found.put(ids.get(i), toPost(ids.get(i), fields));
             }
         }
-        return found;
+        return new Lookup(found, deleted);
+    }
+
+    @Override
+    public void markDeleted(long postId) {
+        String key = RedisKeys.post(postId);
+        guard.update(() -> {
+            redisTemplate.opsForHash().put(key, DELETED, "1");
+            redisTemplate.expire(key, JitteredTtl.of(BASE_TTL, 0.1));
+        }, List.of(key));
     }
 
     @Override

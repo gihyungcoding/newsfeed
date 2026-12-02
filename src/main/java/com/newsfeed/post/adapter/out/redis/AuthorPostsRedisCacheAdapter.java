@@ -67,4 +67,10 @@ class AuthorPostsRedisCacheAdapter implements AuthorPostsCachePort {
                 .map(t -> new Entry(SortableMember.decode(t.getValue()), t.getScore().longValue()))
                 .toList();
     }
+
+    @Override
+    public void remove(long authorId, long postId) {
+        String key = RedisKeys.authorPosts(authorId);
+        guard.update(() -> redisTemplate.opsForZSet().remove(key, SortableMember.encode(postId)), List.of(key));
+    }
 }
