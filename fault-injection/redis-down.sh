@@ -4,12 +4,13 @@
 # 사용법: fault-injection/redis-down.sh <stop|pause> [down_seconds]
 #   stop   프로세스 중지 — 연결이 거부된다
 #   pause  프로세스 동결(docker pause) — 연결은 열려 있지만 응답이 없다 (네트워크 단절·긴 정지와 비슷)
-#   앱이 BASE_URL(기본 http://localhost:8082)에 떠 있고 docker-compose 인프라가 실행 중이어야 한다.
+#   앱이 BASE_URL(기본 http://localhost:8082, 관리 포트 MGMT_URL 기본 8091)에 떠 있고 docker-compose 인프라가 실행 중이어야 한다.
 set -euo pipefail
 
 MODE=${1:?stop|pause}
 DOWN=${2:-15}
 BASE_URL=${BASE_URL:-http://localhost:8082}
+MGMT_URL=${MGMT_URL:-http://localhost:8091}   # Actuator는 별도 관리 포트
 TAG=$(date +%s)
 MAX=${MAX_TIME:-70}
 
@@ -40,8 +41,8 @@ probe "글 작성"          POST "/api/posts"                     "$author" '{"c
 probe "좋아요"           POST "/api/posts/$p0/like"            "$follower"
 probe "작성자 글 목록"   GET  "/api/users/$author/posts"       "$follower"
 probe "피드 조회(이후)"  GET  "/api/feed?size=20"              "$follower"
-probe "health(전체)"     GET  "/actuator/health"               "$follower"
-probe "health(readiness)" GET "/actuator/health/readiness"     "$follower"
+BASE_URL="$MGMT_URL" probe "health(전체)"     GET  "/actuator/health"               "$follower"
+BASE_URL="$MGMT_URL" probe "health(readiness)" GET "/actuator/health/readiness"     "$follower"
 
 sleep "$DOWN"
 echo "== Redis 복구"

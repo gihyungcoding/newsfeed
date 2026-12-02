@@ -29,6 +29,14 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     ResponseEntity<ErrorResponse> handleUnexpected(Exception e) {
+        // Spring MVC의 표준 예외(없는 경로 404, 지원하지 않는 메서드 405, 읽을 수 없는 본문·잘못된 파라미터 400 등)는
+        // 자신의 상태 코드를 갖고 있다. 이것까지 500으로 바꾸면 클라이언트 오류가 서버 오류로 보이고 ERROR 로그가 쌓인다.
+        if (e instanceof org.springframework.web.ErrorResponse standard) {
+            HttpStatus status = HttpStatus.valueOf(standard.getStatusCode().value());
+            String detail = standard.getBody().getDetail();
+            return ResponseEntity.status(status)
+                    .body(new ErrorResponse(status.name(), detail != null ? detail : status.getReasonPhrase()));
+        }
         log.error("unexpected error", e);
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .body(new ErrorResponse("INTERNAL_ERROR", "서버 내부 오류가 발생했습니다"));

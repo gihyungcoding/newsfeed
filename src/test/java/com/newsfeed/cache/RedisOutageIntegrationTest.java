@@ -98,9 +98,6 @@ class RedisOutageIntegrationTest {
         });
         assertThat(redisGuard.isOpen()).isFalse();
         await("서킷 닫힘·복구 대기 키 0", () -> circuitState("closed") == 1.0 && pendingInvalidations() == 0.0);
-        // Actuator로도 같은 지표를 조회할 수 있다
-        mockMvc.perform(get("/actuator/metrics/resilience4j.circuitbreaker.state").param("tag", "name:redis"))
-                .andExpect(status().isOk());
     }
 
     private double circuitState(String state) {

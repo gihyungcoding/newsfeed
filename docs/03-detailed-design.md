@@ -213,4 +213,4 @@ Redis는 캐시이므로 멈춰도 서비스는 느려질 뿐 동작해야 한�
 | 팬아웃 | DLT로 보내지 않고 복구까지 지수 백오프로 대기 (메시지 결함과 인프라 장애를 구분) |
 | 헬스 체크 | readiness에서 제외 (readinessState + db) |
 
-지표: `resilience4j.circuitbreaker.state{name=redis}`, `.not.permitted.calls`, `.failure.rate`, `newsfeed.redis.pending.invalidations` (`/actuator/metrics`).
+지표: `resilience4j.circuitbreaker.state{name=redis}`, `.not.permitted.calls`, `.failure.rate`, `newsfeed.redis.pending.invalidations` (관리 포트 8091의 `/actuator/metrics`).

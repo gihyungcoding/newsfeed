@@ -52,6 +52,10 @@ spring:
       value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
 
 management:
+  # Actuator는 앱 포트와 분리한다. 인증 인터셉터는 /api/**만 보므로, 같은 포트에 두면 지표(URI 패턴, JVM,
+  # 커넥션 풀 상태 등)가 누구에게나 공개된다. 관리 포트는 내부망(LB 헬스 체크, 지표 수집기)에만 연다.
+  server:
+    port: ${MANAGEMENT_PORT:8091}
   endpoints:
     web:
       exposure:
