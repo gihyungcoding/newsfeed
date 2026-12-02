@@ -1,6 +1,7 @@
 package com.newsfeed.feed.application.service;
 
 import com.newsfeed.common.cache.CacheUnavailableException;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import com.newsfeed.common.error.ApiException;
 import com.newsfeed.common.pagination.Cursor;
 import com.newsfeed.engagement.application.port.in.GetLikedPostIdsUseCase;
@@ -65,6 +66,8 @@ class GetFeedServiceTest {
     @Mock
     GetLikedPostIdsUseCase getLikedPostIdsUseCase;
 
+    private final SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
+
     /** 본문 저장소 대역 — 테스트가 넣어둔 글만 조회된다. */
     private final Map<Long, PostView> posts = new HashMap<>();
 
@@ -85,7 +88,7 @@ class GetFeedServiceTest {
                 getRecentPostsByAuthorUseCase, getRecentPostRefsByAuthorsUseCase, getPostsByIdsUseCase,
                 getUserSummaryUseCase, getLikedPostIdsUseCase,
                 new CelebrityThresholdProperties(celebrityThreshold), new FeedCacheProperties(30, 500),
-                new FeedDegradeProperties(1));
+                new FeedDegradeProperties(1), meterRegistry);
     }
 
     /** 본문 저장소에 글을 넣고, celebrity pull이 돌려줄 참조를 만든다. */
@@ -227,6 +230,7 @@ class GetFeedServiceTest {
 
         assertThat(page.items()).extracting(GetFeedUseCase.FeedItem::postId).containsExactly(200L, 100L);
         verify(getCelebrityFolloweesUseCase, never()).celebrityFolloweeIds(anyLong(), anyInt());
+        assertThat(meterRegistry.get("newsfeed.feed.degraded").tag("result", "db").counter().count()).isEqualTo(1);
     }
 
     @Test
@@ -248,6 +252,7 @@ class GetFeedServiceTest {
             assertThatThrownBy(() -> service.get(2L, null, 20))
                     .isInstanceOfSatisfying(ApiException.class,
                             e -> assertThat(e.code()).isEqualTo("FEED_TEMPORARILY_UNAVAILABLE"));
+            assertThat(meterRegistry.get("newsfeed.feed.degraded").tag("result", "rejected").counter().count()).isEqualTo(1);
         } finally {
             release.countDown();
             first.join();

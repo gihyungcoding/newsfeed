@@ -1,6 +1,7 @@
 package com.newsfeed.idempotency;
 
 import com.newsfeed.TestcontainersConfiguration;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -35,6 +36,8 @@ class IdempotencyKeyIntegrationTest {
 
     @Autowired
     MockMvc mockMvc;
+    @Autowired
+    MeterRegistry meterRegistry;
 
     @Test
     void 같은_키로_글_작성을_재시도하면_처음_만든_글을_돌려주고_하나만_만든다() throws Exception {
@@ -48,6 +51,8 @@ class IdempotencyKeyIntegrationTest {
         assertThat(retry.getResponse().getStatus()).isEqualTo(201);
         assertThat(id(retry)).isEqualTo(id(first));
         assertThat(postCount(author)).isEqualTo(1);
+        assertThat(meterRegistry.get("newsfeed.idempotency.replayed").tag("operation", "create-post").counter().count())
+                .isGreaterThanOrEqualTo(1);
     }
 
     @Test

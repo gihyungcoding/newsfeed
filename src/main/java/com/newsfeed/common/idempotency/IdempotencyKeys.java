@@ -1,6 +1,7 @@
 package com.newsfeed.common.idempotency;
 
 import com.newsfeed.common.error.ApiException;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -32,9 +33,11 @@ import java.util.function.ToLongFunction;
 public class IdempotencyKeys {
 
     private final JdbcTemplate jdbcTemplate;
+    private final MeterRegistry meterRegistry;
 
-    IdempotencyKeys(JdbcTemplate jdbcTemplate) {
+    IdempotencyKeys(JdbcTemplate jdbcTemplate, MeterRegistry meterRegistry) {
         this.jdbcTemplate = jdbcTemplate;
+        this.meterRegistry = meterRegistry;
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
@@ -45,7 +48,10 @@ public class IdempotencyKeys {
                     "INSERT INTO idempotency_keys (user_id, idem_key, operation, request_hash) VALUES (?, ?, ?, ?)",
                     request.userId(), request.key(), request.operation(), request.requestHash());
         } catch (DuplicateKeyException replay) {
-            return loadExisting.apply(existingResourceId(request));
+            long existing = existingResourceId(request);
+            // 재생이 많으면 클라이언트의 재시도가 과하거나 응답이 자주 유실된다는 신호다
+            meterRegistry.counter("newsfeed.idempotency.replayed", "operation", request.operation()).increment();
+            return loadExisting.apply(existing);
         }
         T created = create.get();
         jdbcTemplate.update("UPDATE idempotency_keys SET resource_id = ? WHERE user_id = ? AND idem_key = ?",

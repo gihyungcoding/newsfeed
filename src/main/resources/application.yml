@@ -59,7 +59,15 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info,metrics   # metrics: 서킷 상태 등 (/actuator/metrics/resilience4j.circuitbreaker.state)
+        include: health,info,metrics,prometheus   # prometheus: Prometheus 수집용 (docs/case-studies/08)
+  metrics:
+    distribution:
+      # 백분위 계산은 Prometheus(histogram_quantile)에서 한다 — 인스턴스별 백분위는 합칠 수 없다
+      percentiles-histogram:
+        http.server.requests: true
+        newsfeed.fanout.event.delay: true
+      slo:
+        newsfeed.fanout.event.delay: 1s,5s,30s
   endpoint:
     health:
       group:

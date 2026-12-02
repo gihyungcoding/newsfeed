@@ -2,6 +2,8 @@ package com.newsfeed.common.outbox;
 
 import com.newsfeed.TestcontainersConfiguration;
 import com.newsfeed.common.messaging.Topics;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.common.header.Header;
@@ -38,6 +40,8 @@ class OutboxIntegrationTest {
     JdbcTemplate jdbcTemplate;
     @Autowired
     ConsumerFactory<String, String> consumerFactory;
+    @Autowired
+    MeterRegistry meterRegistry;
 
     @Test
     void 트랜잭션_밖에서는_outbox에_기록할_수_없다() {
@@ -56,6 +60,19 @@ class OutboxIntegrationTest {
             Thread.sleep(100);
         }
         assertThat(pending(postId)).isZero();
+
+        // 지표: outbox 적체 게이지가 등록돼 있고, 팬아웃까지 걸린 시간이 기록된다
+        assertThat(meterRegistry.get("newsfeed.outbox.oldest.age").gauge()).isNotNull();
+        Instant until = Instant.now().plus(Duration.ofSeconds(10));
+        while (Instant.now().isBefore(until) && fanoutDelayCount() == 0) {
+            Thread.sleep(100);
+        }
+        assertThat(fanoutDelayCount()).isPositive();
+    }
+
+    private long fanoutDelayCount() {
+        Timer timer = meterRegistry.find("newsfeed.fanout.event.delay").timer();
+        return timer == null ? 0 : timer.count();
     }
 
     @Test

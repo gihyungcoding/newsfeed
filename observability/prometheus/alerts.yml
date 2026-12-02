@@ -1,0 +1,72 @@
+# 경보는 "사용자에게 보이는 증상" 또는 "데이터가 사라지기 직전의 신호"에만 건다.
+# 각 경보는 그 장애를 처음 발견하고 고친 케이스 스터디를 runbook으로 가리킨다.
+groups:
+  - name: newsfeed
+    rules:
+      - alert: NewsfeedDown
+        expr: up{job="newsfeed"} == 0
+        for: 30s
+        labels: {severity: page}
+        annotations:
+          summary: "앱 인스턴스가 지표 수집에 응답하지 않는다"
+
+      - alert: RedisCircuitOpen
+        # Redis 장애: 서비스는 DB로 대체 동작 중(느려지고 피드 일부가 503일 수 있음). 복구 전까지 지속.
+        # open만 보면 안 된다 — 장애 중 서킷은 5초마다 HALF_OPEN으로 재시도했다가 다시 OPEN이 되므로,
+        # 수집 시점이 HALF_OPEN에 걸리면 조건이 끊겨 for 카운트가 처음부터 다시 시작된다 (케이스 08 측정)
+        expr: max(resilience4j_circuitbreaker_state{name="redis", state=~"open|half_open"}) == 1
+        for: 15s
+        labels: {severity: page}
+        annotations:
+          summary: "Redis 서킷이 열려 캐시 없이 동작 중"
+          runbook: "docs/case-studies/07-redis-outage-total-failure.md"
+
+      - alert: OutboxPublishStalled
+        # 브로커 장애·릴레이 정지: 글은 저장되지만 팔로워 피드로 퍼지지 않는다. 정상이면 0.2초 안팎
+        expr: max(newsfeed_outbox_oldest_age_seconds) > 30
+        labels: {severity: page}
+        annotations:
+          summary: "가장 오래된 미발행 이벤트가 {{ $value | humanizeDuration }} 째 발행되지 않음"
+          runbook: "docs/case-studies/05-post-created-event-loss.md"
+
+      - alert: FanoutDeadLettered
+        # DLT에 들어간 메시지 = 팔로워 피드에서 빠진 글. 사람이 원인을 보고 재처리해야 한다
+        expr: increase(newsfeed_fanout_dead_letter_total[10m]) > 0
+        labels: {severity: ticket}
+        annotations:
+          summary: "최근 10분간 팬아웃 메시지가 DLT로 옮겨짐"
+          runbook: "docs/case-studies/05-post-created-event-loss.md"
+
+      - alert: FanoutSlow
+        # 글이 팔로워 피드에 들어가기까지(작성 → 팬아웃 완료) p99가 30초를 넘음
+        expr: histogram_quantile(0.99, sum by (le) (rate(newsfeed_fanout_event_delay_seconds_bucket[2m]))) > 30
+        for: 1m
+        labels: {severity: ticket}
+        annotations:
+          summary: "팬아웃 지연 p99 {{ $value | humanizeDuration }}"
+
+      - alert: FanoutConsumerLag
+        # 팬아웃 컨슈머가 밀림(피드 캐시 장애로 대기 중이거나 처리량 부족)
+        expr: max(kafka_consumer_fetch_manager_records_lag_max{client_id=~"consumer-newsfeed-fanout.*"}) > 1000
+        for: 2m
+        labels: {severity: ticket}
+        annotations:
+          summary: "팬아웃 컨슈머 랙 {{ $value }}건"
+
+      - alert: FeedDegradedRejecting
+        # 피드 캐시 장애 중 DB 대체 조회가 동시 실행 상한을 넘어 503을 반환 중
+        expr: sum(rate(newsfeed_feed_degraded_total{result="rejected"}[1m])) > 0
+        for: 1m
+        labels: {severity: page}
+        annotations:
+          summary: "피드 조회 일부가 503으로 거절되는 중"
+          runbook: "docs/case-studies/07-redis-outage-total-failure.md"
+
+      - alert: HighServerErrorRate
+        expr: |
+          sum(rate(http_server_requests_seconds_count{status=~"5.."}[2m]))
+            / sum(rate(http_server_requests_seconds_count[2m])) > 0.05
+        for: 2m
+        labels: {severity: page}
+        annotations:
+          summary: "5xx 비율 {{ $value | humanizePercentage }}"

@@ -32,6 +32,7 @@ dependencies {
 	// Redis 장애 시 매 요청이 타임아웃을 기다리지 않도록 차단 (case-studies/07)
 	implementation 'io.github.resilience4j:resilience4j-circuitbreaker:2.2.0'
 	implementation 'io.github.resilience4j:resilience4j-micrometer:2.2.0' // 서킷 상태·실패율을 Micrometer 지표로
+	runtimeOnly 'io.micrometer:micrometer-registry-prometheus' // /actuator/prometheus (관리 포트)
 	runtimeOnly 'com.mysql:mysql-connector-j'
 	testImplementation 'org.springframework.boot:spring-boot-starter-actuator-test'
 	testImplementation 'org.springframework.boot:spring-boot-starter-data-jpa-test'
