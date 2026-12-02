@@ -22,6 +22,7 @@ import static com.newsfeed.support.ApiFixtures.createUser;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
  * 응답을 받지 못한 클라이언트는 요청이 성공했는지 알 수 없어 재시도한다(타임아웃, 더블 클릭, 모바일 망
@@ -99,9 +100,30 @@ class IdempotencyKeyIntegrationTest {
         MvcResult retry = createReplyWithKey(postId, author, key, "답글");
 
         assertThat(id(retry)).isEqualTo(id(first));
-        String replies = mockMvc.perform(get("/api/posts/{id}/replies", postId))
+        String replies = mockMvc.perform(get("/api/posts/{id}/replies", postId).header("X-USER-ID", author))
+                .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
         assertThat(replies.split("\"id\":", -1).length - 1).isEqualTo(1);
+    }
+
+    @Test
+    void 키가_없으면_기존처럼_요청마다_새로_만든다() throws Exception {
+        long author = createUser(mockMvc, "idem-key-none", "Author");
+
+        createPost(mockMvc, author, "같은 내용");
+        createPost(mockMvc, author, "같은 내용");
+
+        // 헤더는 선택이다 — 같은 내용을 두 번 올리는 것 자체는 정상적인 사용일 수 있다
+        assertThat(postCount(author)).isEqualTo(2);
+    }
+
+    @Test
+    void 키가_비었거나_너무_길면_거절한다() throws Exception {
+        long author = createUser(mockMvc, "idem-key-invalid", "Author");
+
+        assertThat(createPostWithKey(author, " ", "빈 키").getResponse().getStatus()).isEqualTo(400);
+        assertThat(createPostWithKey(author, "k".repeat(101), "긴 키").getResponse().getStatus()).isEqualTo(400);
+        assertThat(postCount(author)).isZero();
     }
 
     private MvcResult createPostWithKey(long author, String key, String content) throws Exception {
@@ -127,7 +149,8 @@ class IdempotencyKeyIntegrationTest {
     }
 
     private int postCount(long author) throws Exception {
-        String body = mockMvc.perform(get("/api/users/{id}/posts", author))
+        String body = mockMvc.perform(get("/api/users/{id}/posts", author).header("X-USER-ID", author))
+                .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
         return body.split("\"id\":", -1).length - 1;
     }

@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
@@ -53,8 +54,10 @@ public class EngagementController {
     @PostMapping("/api/posts/{postId}/replies")
     ResponseEntity<ReplyResponse> createReply(@PathVariable long postId,
                                               @CurrentUserId Long authorId,
+                                              @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
                                               @Validated @RequestBody CreateReplyRequest request) {
-        Reply reply = createReplyUseCase.create(new CreateReplyUseCase.Command(postId, authorId, request.content()));
+        Reply reply = createReplyUseCase.create(
+                new CreateReplyUseCase.Command(postId, authorId, request.content(), idempotencyKey));
         return ResponseEntity.status(HttpStatus.CREATED).body(ReplyResponse.of(reply));
     }
 
