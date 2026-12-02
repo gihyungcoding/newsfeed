@@ -159,7 +159,7 @@ X-USER-ID: 2
 ```
 
 - `cursor` 생략 시 최신부터, `nextCursor`가 `null`이면 마지막 페이지
-- 내부 동작: 피드 캐시(push분) + celebrity 포스트(pull분) 병합, 횟수·likedByMe는 카운터·멤버십 캐시에서 조립 — [03-detailed-design.md](03-detailed-design.md) §3.4
+- 내부 동작: 피드 캐시(push분) + celebrity 포스트(pull분) 병합, 확정된 페이지의 글만 본문·횟수·작성자를 파이프라인으로 조립하고 likedByMe는 PK IN 쿼리 1회 — [03-detailed-design.md](03-detailed-design.md) §3.4
 
 ## 4.5 내부 이벤트 (Kafka)
 
@@ -170,4 +170,6 @@ X-USER-ID: 2
 ```
 
 - 파티션 키: `authorId` (작성자별 순서 보장)
+- 발행: Transactional Outbox 릴레이 (at-least-once — 컨슈머는 중복 수신에 멱등해야 한다)
+- 처리 실패: 백오프 재시도 후 `post-created.DLT`
 - 컨슈머: 팬아웃 워커 (fanout 컨텍스트)

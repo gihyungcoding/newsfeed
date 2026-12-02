@@ -131,7 +131,7 @@ curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'    # likeCount=1, replyCount=
 ./gradlew test      # Docker 필요 (Testcontainers가 MySQL·Redis·Kafka를 띄움)
 ```
 
-**106개 테스트, 모두 통과.**
+**110개 테스트, 모두 통과.**
 
 | 종류 | 대상 |
 |------|------|
@@ -139,6 +139,12 @@ curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'    # likeCount=1, replyCount=
 | 유스케이스 단위 (Mockito) | 팔로우·좋아요의 멱등성과 동시성 경합, 하이브리드 팬아웃 분기, 피드 병합·중복 제거·커서, look-aside 캐시/DB 폴백, 횟수 조립 |
 | E2E (Testcontainers) | 발행 → Kafka → 팬아웃 → 피드 조회 전체 파이프라인, celebrity push 생략 + pull 병합, 좋아요·답글이 횟수와 `likedByMe`에 반영 |
 | 시간·경계 시나리오 | 캐시 TTL 만료 후의 쓰기·재구성(키 삭제로 재현), 같은 밀리초 항목의 페이지 경계(created_at 정렬로 재현) |
+| 장애 주입 | Kafka 발행 1회 실패 후에도 팔로워 피드 도착(outbox 재시도), 팬아웃 반복 실패 시 DLT 적재 |
+
+테스트 밖의 측정·장애 주입 도구도 저장소에 있습니다.
+
+- `perf/` — k6 피드 조회 부하 테스트, 요청당 Redis 명령·SQL 수 집계 ([케이스 03](docs/case-studies/03-feed-read-path-round-trips.md))
+- `fault-injection/kafka-down.sh` — 브로커를 내린 채 글을 쓰고 복구 후 팔로워 피드 도착 여부 확인, 앱 강제 종료 옵션 ([케이스 05](docs/case-studies/05-post-created-event-loss.md))
 
 ## 케이스 스터디
 
@@ -150,6 +156,7 @@ curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'    # likeCount=1, replyCount=
 | [02](docs/case-studies/02-same-millisecond-pagination.md) | 같은 밀리초에 작성된 글이 페이지 경계에서 사라짐 | 셀프 리뷰 → 재현 테스트 | (작성시각, id) 복합 커서, InnoDB 암묵적 PK와 인덱스 방향, Redis 동점 멤버 사전순 정렬, 캐시 키 버전으로 무중단 포맷 전환 |
 | [03](docs/case-studies/03-feed-read-path-round-trips.md) | 피드 한 페이지에 Redis 왕복 129번, DB 쿼리 21번 | k6 부하 테스트 측정 | 참조로 자른 뒤 본문 조회(late hydration), 종류별 파이프라인, 부정 결과를 담지 못하는 캐시 제거, 파이프라인과 전용 커넥션 풀 — 101 → 557 RPS, p95 247 → 70ms |
 | [04](docs/case-studies/04-celebrity-followees-per-request-join.md) | 피드를 열 때마다 실행되던 celebrity 판정 조인 | 케이스 03 측정의 잔여 항목 | stale의 영향 범위 분석(과다는 중복 제거, 누락은 TTL만큼 지연), 빈 결과를 캐싱하는 형태 선택, 우연히 통과하는 무효화 테스트 — 조인이 피드 QPS가 아닌 활성 사용자/TTL에 비례 |
+| [05](docs/case-studies/05-post-created-event-loss.md) | 브로커가 잠깐 내려간 사이 쓴 글이 팔로워 피드에 영영 들어가지 않음 | 장애 주입 | "유실 확률이 낮다"는 판단의 검증(상관된 장애, 요청 77초 블록), dual write와 Transactional Outbox(SKIP LOCKED 릴레이, MANDATORY 전파), 소비 측 백오프 재시도 + DLT |
 
 ## 개발 중 실제로 겪고 해결한 문제들
 
@@ -164,8 +171,8 @@ curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'    # likeCount=1, replyCount=
 
 ## 알려진 한계와 다음 단계
 
-- **이벤트 유실 가능성**: `post-created` 발행은 DB 커밋 후 직접 Kafka로 보냅니다. 커밋 직후 장애가 나면 해당 포스트는 팬아웃되지 않습니다 → 승격 기준과 **Transactional Outbox** 전환 방법은 [docs/05-msa-roadmap.md](docs/05-msa-roadmap.md)
-- celebrity 포스트의 **깊은 페이지네이션 미지원** (`author-posts` 캐시는 최근 100개), 언팔로우 시 피드 캐시 소급 정리 없음, 조회 경로의 건별 Redis 왕복 → [docs/03-detailed-design.md §3.4](docs/03-detailed-design.md)
+- **DLT·outbox 운영 도구 없음**: 팬아웃 실패 메시지는 `post-created.DLT`에 쌓이기만 하고 재처리 도구·경보가 없습니다. outbox 적체 지표도 아직 내보내지 않습니다 → [케이스 05](docs/case-studies/05-post-created-event-loss.md) §8
+- celebrity 포스트의 **깊은 페이지네이션 미지원** (`author-posts` 캐시는 최근 100개), 언팔로우 시 피드 캐시 소급 정리 없음 → [docs/03-detailed-design.md §3.4](docs/03-detailed-design.md)
 - 인증은 헤더 신뢰 방식, 처리율 제한은 고정 윈도 — 각각 JWT / 토큰 버킷으로 교체 지점이 한 곳에 격리되어 있음
 - 이미지·비디오(CDN), 알림, 랭킹, 다중 리전은 범위 밖
 - **마이크로서비스 분리**: Gradle 멀티모듈 → 팬아웃 워커(인바운드가 Kafka뿐이라 첫 추출 대상) → 나머지 서비스 → DB 분리 순서의 로드맵
@@ -178,4 +185,4 @@ curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'    # likeCount=1, replyCount=
 | [02-high-level-design](docs/02-high-level-design.md) | 개략적 설계, 발행/조회 시퀀스 |
 | [03-detailed-design](docs/03-detailed-design.md) | 팬아웃 전략, 캐시 분류와 갱신 전략, 트레이드오프, 구현 확정 사항 |
 | [04-api-spec](docs/04-api-spec.md) | REST API · Kafka 이벤트 명세 |
-| [05-msa-roadmap](docs/05-msa-roadmap.md) | 마이크로서비스 분리 로드맵, Outbox 승격 기준 |
+| [05-msa-roadmap](docs/05-msa-roadmap.md) | 마이크로서비스 분리 로드맵, 분리 시 outbox의 위치 |
