@@ -2,6 +2,7 @@ package com.newsfeed.post;
 
 import com.newsfeed.TestcontainersConfiguration;
 import com.newsfeed.common.messaging.Topics;
+import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.KafkaException;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -18,10 +19,12 @@ import java.util.concurrent.CompletableFuture;
 
 import static com.newsfeed.support.ApiFixtures.createPost;
 import static com.newsfeed.support.ApiFixtures.createUser;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.doCallRealMethod;
+import static org.mockito.Mockito.atLeast;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -53,13 +56,16 @@ class PostCreatedDeliveryIntegrationTest {
         long before = createPost(mockMvc, author, "장애 전");
         awaitFeedContains(follower, before); // 피드 키가 생긴다
 
+        clearInvocations(kafkaTemplate);
         doReturn(CompletableFuture.failedFuture(new KafkaException("broker unavailable (fault injection)")))
                 .doCallRealMethod()
-                .when(stringTemplate()).send(eq(Topics.POST_CREATED), anyString(), anyString());
+                .when(stringTemplate()).send(argThat((ProducerRecord<String, String> r) -> Topics.POST_CREATED.equals(r.topic())));
 
         long during = createPost(mockMvc, author, "발행 실패 중");
 
         awaitFeedContains(follower, during);
+        // 주입한 실패가 실제로 일어났는지(스텁이 맞물렸는지) 확인한다 — 아니면 이 테스트는 장애 없이도 통과한다
+        verify(stringTemplate(), atLeast(2)).send(argThat((ProducerRecord<String, String> r) -> Topics.POST_CREATED.equals(r.topic())));
     }
 
     @SuppressWarnings("unchecked")

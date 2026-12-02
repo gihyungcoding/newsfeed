@@ -171,5 +171,6 @@ X-USER-ID: 2
 
 - 파티션 키: `authorId` (작성자별 순서 보장)
 - 발행: Transactional Outbox 릴레이 (at-least-once — 컨슈머는 중복 수신에 멱등해야 한다)
+- 헤더 `event-id`: outbox 행 id. 재전송돼도 같은 값이라 멱등하지 않은 컨슈머의 중복 제거 키로 쓴다
 - 처리 실패: 백오프 재시도 후 `post-created.DLT`
 - 컨슈머: 팬아웃 워커 (fanout 컨텍스트)
