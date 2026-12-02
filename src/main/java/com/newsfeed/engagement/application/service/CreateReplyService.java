@@ -1,6 +1,8 @@
 package com.newsfeed.engagement.application.service;
 
 import com.newsfeed.common.error.ApiException;
+import com.newsfeed.common.idempotency.IdempotencyKeys;
+import com.newsfeed.common.idempotency.IdempotentRequest;
 import com.newsfeed.engagement.application.port.in.CreateReplyUseCase;
 import com.newsfeed.engagement.application.port.out.EngagementEventPublisherPort;
 import com.newsfeed.engagement.application.port.out.ReplyRepositoryPort;
@@ -16,15 +18,20 @@ import java.util.List;
 @Service
 public class CreateReplyService implements CreateReplyUseCase {
 
+    private static final String OPERATION = "create-reply";
+
     private final ReplyRepositoryPort replyRepository;
     private final GetPostsByIdsUseCase getPostsByIdsUseCase;
     private final UpdatePostCountsUseCase updatePostCountsUseCase;
     private final EngagementEventPublisherPort eventPublisher;
+    private final IdempotencyKeys idempotencyKeys;
 
     public CreateReplyService(ReplyRepositoryPort replyRepository,
                               GetPostsByIdsUseCase getPostsByIdsUseCase,
                               UpdatePostCountsUseCase updatePostCountsUseCase,
-                              EngagementEventPublisherPort eventPublisher) {
+                              EngagementEventPublisherPort eventPublisher,
+                              IdempotencyKeys idempotencyKeys) {
+        this.idempotencyKeys = idempotencyKeys;
         this.replyRepository = replyRepository;
         this.getPostsByIdsUseCase = getPostsByIdsUseCase;
         this.updatePostCountsUseCase = updatePostCountsUseCase;
@@ -34,6 +41,19 @@ public class CreateReplyService implements CreateReplyUseCase {
     @Override
     @Transactional
     public Reply create(Command command) {
+        if (command.idempotencyKey() == null) {
+            return doCreate(command);
+        }
+        // 재시도면 답글도, 답글 수 증가도, 이벤트도 다시 일어나지 않는다
+        return idempotencyKeys.execute(
+                IdempotentRequest.of(command.authorId(), command.idempotencyKey(), OPERATION,
+                        command.postId(), command.content()),
+                () -> doCreate(command),
+                Reply::id,
+                replyId -> replyRepository.findAllByIds(List.of(replyId)).getFirst());
+    }
+
+    private Reply doCreate(Command command) {
         if (getPostsByIdsUseCase.list(List.of(command.postId())).isEmpty()) {
             throw ApiException.notFound("POST_NOT_FOUND", "포스트를 찾을 수 없습니다: " + command.postId());
         }

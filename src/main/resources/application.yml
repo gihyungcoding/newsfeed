@@ -62,6 +62,9 @@ newsfeed:
     max-size: 500                # Sorted Set 상한
   rate-limit:
     requests-per-second: 50
+  idempotency:                   # 글·답글 작성의 Idempotency-Key
+    retention: 24h               # 클라이언트 재시도 구간보다 길게
+    purge-interval: 10m
   outbox:                        # post-created 등 이벤트 발행 (Transactional Outbox)
     poll-interval: 200ms         # 미발행 이벤트 확인 주기 — 정상 시 발행 지연의 상한
     batch-size: 100

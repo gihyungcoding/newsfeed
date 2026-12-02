@@ -131,7 +131,7 @@ curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'    # likeCount=1, replyCount=
 ./gradlew test      # Docker 필요 (Testcontainers가 MySQL·Redis·Kafka를 띄움)
 ```
 
-**113개 테스트, 모두 통과.**
+**119개 테스트, 모두 통과.**
 
 | 종류 | 대상 |
 |------|------|
@@ -140,6 +140,7 @@ curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'    # likeCount=1, replyCount=
 | E2E (Testcontainers) | 발행 → Kafka → 팬아웃 → 피드 조회 전체 파이프라인, celebrity push 생략 + pull 병합, 좋아요·답글이 횟수와 `likedByMe`에 반영 |
 | 시간·경계 시나리오 | 캐시 TTL 만료 후의 쓰기·재구성(키 삭제로 재현), 같은 밀리초 항목의 페이지 경계(created_at 정렬로 재현) |
 | 장애 주입·중복 전달 | Kafka 발행 1회 실패 후에도 팔로워 피드 도착(outbox 재시도), 팬아웃 반복 실패 시 DLT 적재, 같은 이벤트 재처리·상한 밖 지연 중복에도 피드 불변 |
+| 재시도 안전성 | 같은 Idempotency-Key의 순차·동시 재시도에 글·답글 1개, 키를 다른 본문에 재사용하면 422 |
 
 테스트 밖의 측정·장애 주입 도구도 저장소에 있습니다.
 
@@ -157,6 +158,7 @@ curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'    # likeCount=1, replyCount=
 | [03](docs/case-studies/03-feed-read-path-round-trips.md) | 피드 한 페이지에 Redis 왕복 129번, DB 쿼리 21번 | k6 부하 테스트 측정 | 참조로 자른 뒤 본문 조회(late hydration), 종류별 파이프라인, 부정 결과를 담지 못하는 캐시 제거, 파이프라인과 전용 커넥션 풀 — 101 → 557 RPS, p95 247 → 70ms |
 | [04](docs/case-studies/04-celebrity-followees-per-request-join.md) | 피드를 열 때마다 실행되던 celebrity 판정 조인 | 케이스 03 측정의 잔여 항목 | stale의 영향 범위 분석(과다는 중복 제거, 누락은 TTL만큼 지연), 빈 결과를 캐싱하는 형태 선택, 우연히 통과하는 무효화 테스트 — 조인이 피드 QPS가 아닌 활성 사용자/TTL에 비례 |
 | [05](docs/case-studies/05-post-created-event-loss.md) | 브로커가 잠깐 내려간 사이 쓴 글이 팔로워 피드에 영영 들어가지 않음 | 장애 주입 | "유실 확률이 낮다"는 판단의 검증(상관된 장애, 요청 77초 블록), dual write와 Transactional Outbox(SKIP LOCKED 릴레이, MANDATORY 전파), 소비 측 백오프 재시도 + DLT |
+| [06](docs/case-studies/06-create-retry-idempotency-key.md) | 응답을 못 받은 클라이언트가 재시도하면 같은 글이 두 번 올라감 | 케이스 05 리뷰 → 재현 테스트 | 메시지 중복과 요청 중복의 구분, 멱등키를 리소스와 같은 트랜잭션에 먼저 INSERT해 동시 요청을 PK 잠금으로 직렬화, REPEATABLE READ 스냅샷과 FOR SHARE 잠금 읽기 |
 
 ## 개발 중 실제로 겪고 해결한 문제들
 

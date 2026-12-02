@@ -33,6 +33,10 @@ public class ApiException extends RuntimeException {
         return new ApiException(HttpStatus.CONFLICT, code, message);
     }
 
+    public static ApiException unprocessable(String code, String message) {
+        return new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, code, message);
+    }
+
     public static ApiException tooManyRequests(String code, String message) {
         return new ApiException(HttpStatus.TOO_MANY_REQUESTS, code, message);
     }
