@@ -5,6 +5,10 @@
 - Base URL: `http://localhost:8080`
 - 인증: `X-USER-ID: {userId}` 헤더 (사용자 생성 API 제외 전부 필수)
 - 처리율 제한 초과 시: `429 Too Many Requests`
+- **멱등키** (`POST /api/posts`, `POST /api/posts/{postId}/replies`): `Idempotency-Key: {클라이언트가 만든 고유값}` 헤더를 보내면, 같은 키로 재시도한 요청은 새로 만들지 않고 처음 결과를 `201`로 그대로 돌려준다. 응답을 받지 못해 성공 여부를 모를 때(타임아웃 등) 같은 키로 안심하고 재시도하면 된다.
+  - 키는 사용자별로 구분되고 24시간 보관된다. 그 뒤의 재시도는 새 요청으로 처리된다.
+  - 같은 키를 다른 내용·다른 API에 쓰면 `422 IDEMPOTENCY_KEY_REUSED`, 빈 키나 100자 초과는 `400 INVALID_IDEMPOTENCY_KEY`.
+  - 헤더는 선택이다. 없으면 요청마다 새로 만든다.
 - 목록 API는 커서 페이지네이션이다. 응답의 `nextCursor`를 다음 요청의 `cursor`로 그대로 넘긴다.
   `nextCursor`는 **불투명 문자열**이며 클라이언트는 내부 형식을 해석하지 않는다. 정렬은 (작성시각, id) 역순이라
   같은 시각에 작성된 항목도 누락·중복 없이 넘어간다. 형식이 잘못된 커서는 `400 INVALID_CURSOR`.
@@ -63,6 +67,7 @@ DELETE /api/users/{targetUserId}/follow
 ```
 POST /api/posts
 X-USER-ID: 1
+Idempotency-Key: 6f1c2a0e-8d1b-4a51-9b5e-2f9a7c3d1e44   (선택)
 Content-Type: application/json
 
 { "content": "첫 번째 포스트입니다." }
@@ -109,6 +114,7 @@ X-USER-ID: 2
 ```
 POST /api/posts/{postId}/replies
 X-USER-ID: 2
+Idempotency-Key: 0b7e4d2c-5a93-4f1e-8c6d-3e2b1a9f7c50   (선택)
 Content-Type: application/json
 
 { "content": "좋은 글이네요!" }

@@ -152,6 +152,7 @@ GET /api/feed?cursor={nextCursor}&size=20
 ```
 
 - 좋아요/답글은 **팬아웃하지 않는다.** 피드 캐시에는 postId만 있고, 횟수·likedByMe는 조회 시점에 멤버십/카운터 캐시에서 조립하므로 포스트를 받은 수천 명의 피드를 갱신할 필요가 없다.
+- **재시도 안전성 (멱등키)**: 답글·포스트 작성은 `Idempotency-Key`를 받는다. `idempotency_keys(user_id, idem_key)`를 생성보다 먼저, 같은 트랜잭션에서 INSERT하므로 같은 키의 동시 요청은 PK 잠금에서 기다렸다가 중복 키 오류를 받고, `FOR SHARE` 잠금 읽기로 처음 결과를 돌려준다 ([케이스 06](case-studies/06-create-retry-idempotency-key.md)). 좋아요·팔로우는 PK가 이미 중복을 막아 키가 필요 없다.
 - Redis 갱신은 커밋 후(after-commit)에 수행한다. 롤백된 트랜잭션이 캐시를 오염시키지 않게 하기 위함이며, 캐시 갱신 실패는 무시해도 §3.2의 자가 치유(look-aside 재적재)로 복구된다.
 
 ### 컨텍스트 경계: engagement는 post의 데이터를 직접 건드리지 않는다
