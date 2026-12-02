@@ -3,6 +3,7 @@
 ## 공통 사항
 
 - Base URL: `http://localhost:8080`
+- 운영 엔드포인트(`/actuator/health/readiness`, `/actuator/metrics`)는 별도 관리 포트(기본 8091)에만 있다. 앱 포트에서는 404
 - 인증: `X-USER-ID: {userId}` 헤더 (사용자 생성 API 제외 전부 필수)
 - 처리율 제한 초과 시: `429 Too Many Requests`
 - **멱등키** (`POST /api/posts`, `POST /api/posts/{postId}/replies`): `Idempotency-Key: {클라이언트가 만든 고유값}` 헤더를 보내면, 같은 키로 재시도한 요청은 새로 만들지 않고 처음 결과를 `201`로 그대로 돌려준다. 응답을 받지 못해 성공 여부를 모를 때(타임아웃 등) 같은 키로 안심하고 재시도하면 된다.

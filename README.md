@@ -83,10 +83,10 @@ Java 21 · Spring Boot 4.1 · Spring Data JPA · Flyway · MySQL 8.4 · Redis 7.
 
 ```bash
 docker compose up -d --wait     # MySQL · Redis · Kafka 기동
-./gradlew bootRun               # http://localhost:8080
+./gradlew bootRun               # API: http://localhost:8080, Actuator(헬스·지표): http://localhost:8091
 ```
 
-> 8080이 이미 사용 중이면 `./gradlew bootRun --args='--server.port=8081'`
+> 8080이 이미 사용 중이면 `./gradlew bootRun --args='--server.port=8082'`. Actuator는 앱 포트와 분리된 관리 포트(`MANAGEMENT_PORT`, 기본 8091)에만 있다 — 내부망(LB 헬스 체크, 지표 수집기)에만 연다.
 
 ### 5분 데모
 
@@ -131,7 +131,7 @@ curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'    # likeCount=1, replyCount=
 ./gradlew test      # Docker 필요 (Testcontainers가 MySQL·Redis·Kafka를 띄움)
 ```
 
-**126개 테스트, 모두 통과.**
+**128개 테스트, 모두 통과.**
 
 | 종류 | 대상 |
 |------|------|
