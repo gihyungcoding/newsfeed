@@ -1,5 +1,6 @@
 package com.newsfeed.common.outbox;
 
+import org.apache.kafka.clients.producer.ProducerRecord;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -8,6 +9,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -17,13 +19,17 @@ import java.util.concurrent.TimeUnit;
  * outbox_events를 주기적으로 읽어 Kafka로 발행하고, 브로커가 받았음을 확인한 행만 지운다.
  *
  * <p>전달 보장은 at-least-once다. 발행에 성공한 뒤 행을 지우기 전에 프로세스가 죽으면 다음
- * 주기에 같은 이벤트를 다시 보낸다 — 컨슈머(팬아웃)는 ZADD라 중복 수신에 멱등하다.
+ * 주기에 같은 이벤트를 다시 보낸다 — 컨슈머(팬아웃)는 ZADD라 중복 수신에 멱등하다. 멱등하지 않은
+ * 컨슈머를 위해 outbox 행 id를 {@value #EVENT_ID_HEADER} 헤더로 함께 보낸다.
  *
  * <p>{@code FOR UPDATE SKIP LOCKED}: 앱 인스턴스가 여러 대여도 같은 행을 동시에 집지 않는다.
  * 잠금은 배치를 보내고 응답을 기다리는 동안 유지되므로, 대기 상한(send-timeout)을 짧게 둔다.
  */
 @Component
-class OutboxRelay {
+public class OutboxRelay {
+
+    /** 이벤트 식별자 헤더. 값은 outbox 행 id(UTF-8 십진 문자열)로, 재전송돼도 바뀌지 않는다. */
+    public static final String EVENT_ID_HEADER = "event-id";
 
     private static final Logger log = LoggerFactory.getLogger(OutboxRelay.class);
 
@@ -81,8 +87,11 @@ class OutboxRelay {
     }
 
     private CompletableFuture<?> send(Row row) {
+        ProducerRecord<String, String> record = new ProducerRecord<>(row.topic(), row.key(), row.payload());
+        // 재전송돼도 같은 값이다 — 중복 수신에 멱등하지 않은 컨슈머가 생기면 이 값으로 걸러낸다
+        record.headers().add(EVENT_ID_HEADER, String.valueOf(row.id()).getBytes(StandardCharsets.UTF_8));
         try {
-            return kafkaTemplate.send(row.topic(), row.key(), row.payload());
+            return kafkaTemplate.send(record);
         } catch (RuntimeException e) {
             // 메타데이터 대기 초과처럼 send() 자체가 던지는 경우도 행 단위 실패로 다룬다
             return CompletableFuture.failedFuture(e);
