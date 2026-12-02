@@ -88,6 +88,14 @@ docker compose up -d --wait     # MySQL · Redis · Kafka 기동
 
 > 8080이 이미 사용 중이면 `./gradlew bootRun --args='--server.port=8082'`. Actuator는 앱 포트와 분리된 관리 포트(`MANAGEMENT_PORT`, 기본 8091)에만 있다 — 내부망(LB 헬스 체크, 지표 수집기)에만 연다.
 
+관측성(선택) — 지표·경보·대시보드:
+
+```bash
+docker compose --profile observability up -d   # Prometheus http://localhost:9090 (Alerts 탭), Grafana http://localhost:3000
+```
+
+앱의 관리 포트(8091)를 수집한다. 대시보드 "Newsfeed — 장애 탐지"와 경보 규칙 8개가 자동으로 올라온다 ([케이스 08](docs/case-studies/08-failure-detection-observability.md)).
+
 ### 5분 데모
 
 ```bash
@@ -101,7 +109,7 @@ curl -s -X POST $BASE/api/users/1/follow -H 'X-USER-ID: 2'
 
 # 2) alice가 포스트 발행 → Kafka → 팬아웃 워커가 bob의 피드 캐시에 push
 curl -s -X POST $BASE/api/posts -H 'X-USER-ID: 1' -H 'Content-Type: application/json' -d '{"content":"첫 포스트"}'
-docker exec newsfeed-redis redis-cli zrange feed:2 0 -1 withscores     # 팬아웃 결과 직접 확인
+docker exec newsfeed-redis redis-cli zrange feed:v2:2 0 -1 withscores  # 팬아웃 결과 직접 확인 (member는 19자리 postId)
 
 # 3) bob의 뉴스피드 조회, 좋아요·답글 후 다시 조회
 curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'
@@ -117,10 +125,10 @@ curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'    # likeCount=1, replyCount=
 | POST | `/api/users` | 사용자 생성 (인증 불필요) |
 | GET | `/api/users/{id}` | 사용자 조회 (+ 팔로워/팔로잉 수) |
 | POST / DELETE | `/api/users/{id}/follow` | 팔로우 / 언팔로우 |
-| POST | `/api/posts` | 포스트 발행 |
+| POST | `/api/posts` | 포스트 발행 (`Idempotency-Key` 선택 — 재시도 안전) |
 | GET | `/api/users/{id}/posts` | 작성자별 포스트 목록 (커서) |
 | POST / DELETE | `/api/posts/{id}/like` | 좋아요 / 취소 (멱등) |
-| POST / GET | `/api/posts/{id}/replies` | 답글 작성 / 목록 (커서) |
+| POST / GET | `/api/posts/{id}/replies` | 답글 작성(`Idempotency-Key` 선택) / 목록 (커서) |
 | GET | `/api/feed` | 뉴스피드 (커서) |
 
 인증은 단순화를 위해 `X-USER-ID` 헤더를 사용합니다. 전체 명세는 [docs/04-api-spec.md](docs/04-api-spec.md).
@@ -146,6 +154,7 @@ curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'    # likeCount=1, replyCount=
 테스트 밖의 측정·장애 주입 도구도 저장소에 있습니다.
 
 - `perf/` — k6 피드 조회 부하 테스트, 요청당 Redis 명령·SQL 수 집계 ([케이스 03](docs/case-studies/03-feed-read-path-round-trips.md))
+- `fault-injection/detect.sh` — 배경 트래픽을 흘리며 Redis·Kafka 장애를 주입하고, Prometheus 경보가 울리기까지(탐지 시간)와 복구 후 해제까지를 측정 ([케이스 08](docs/case-studies/08-failure-detection-observability.md))
 - `fault-injection/redis-down.sh` — Redis를 멈추거나(`stop`) 동결(`pause`)한 채 주요 API의 응답과 복구 후 반영 여부 확인 ([케이스 07](docs/case-studies/07-redis-outage-total-failure.md))
 - `fault-injection/kafka-down.sh` — 브로커를 내린 채 글을 쓰고 복구 후 팔로워 피드 도착 여부 확인, 앱 강제 종료 옵션 ([케이스 05](docs/case-studies/05-post-created-event-loss.md))
 
@@ -162,6 +171,7 @@ curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'    # likeCount=1, replyCount=
 | [05](docs/case-studies/05-post-created-event-loss.md) | 브로커가 잠깐 내려간 사이 쓴 글이 팔로워 피드에 영영 들어가지 않음 | 장애 주입 | "유실 확률이 낮다"는 판단의 검증(상관된 장애, 요청 77초 블록), dual write와 Transactional Outbox(SKIP LOCKED 릴레이, MANDATORY 전파), 소비 측 백오프 재시도 + DLT |
 | [06](docs/case-studies/06-create-retry-idempotency-key.md) | 응답을 못 받은 클라이언트가 재시도하면 같은 글이 두 번 올라감 | 케이스 05 리뷰 → 재현 테스트 | 메시지 중복과 요청 중복의 구분, 멱등키를 리소스와 같은 트랜잭션에 먼저 INSERT해 동시 요청을 PK 잠금으로 직렬화, REPEATABLE READ 스냅샷과 FOR SHARE 잠금 읽기 |
 | [07](docs/case-studies/07-redis-outage-total-failure.md) | 캐시(Redis)가 멈추면 서비스 전체가 멈춤 | 장애 주입 | 60초 기본 타임아웃과 첫 관문(처리율 제한)·헬스 체크의 숨은 의존, 기능별 장애 시 동작(fail-open·DB 대체·bulkhead), 서킷 브레이커, 갱신을 놓친 캐시는 복구 후 삭제, 메시지 결함과 인프라 장애의 재시도 정책 분리 |
+| [08](docs/case-studies/08-failure-detection-observability.md) | 장애를 고쳤지만 장애가 났다는 것을 알 방법이 없음 | 케이스 05·07 리뷰 → 장애 주입으로 탐지 시간 측정 | 장애 유형별 가장 이른 신호 선택(건수 대신 가장 오래된 미발행 이벤트 나이), 증상에만 경보, 진동하는 서킷 상태와 `for` 조건의 결함, 탐지 24초(Redis)·40초(Kafka) |
 
 ## 개발 중 실제로 겪고 해결한 문제들
 
@@ -176,7 +186,7 @@ curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'    # likeCount=1, replyCount=
 
 ## 알려진 한계와 다음 단계
 
-- **DLT·outbox 운영 도구 없음**: 팬아웃 실패 메시지는 `post-created.DLT`에 쌓이기만 하고 재처리 도구·경보가 없습니다. outbox 적체 지표도 아직 내보내지 않습니다 → [케이스 05](docs/case-studies/05-post-created-event-loss.md) §8
+- **DLT 재처리 도구 없음**: DLT 적재는 경보로 탐지되지만(케이스 08), 원인을 고친 뒤 원래 토픽으로 되돌리는 작업은 수동입니다. 분산 트레이싱·알림 라우팅(Alertmanager)도 아직 없습니다 → [케이스 08](docs/case-studies/08-failure-detection-observability.md) §5
 - celebrity 포스트의 **깊은 페이지네이션 미지원** (`author-posts` 캐시는 최근 100개), 언팔로우 시 피드 캐시 소급 정리 없음 → [docs/03-detailed-design.md §3.4](docs/03-detailed-design.md)
 - 인증은 헤더 신뢰 방식, 처리율 제한은 고정 윈도 — 각각 JWT / 토큰 버킷으로 교체 지점이 한 곳에 격리되어 있음
 - 이미지·비디오(CDN), 알림, 랭킹, 다중 리전은 범위 밖

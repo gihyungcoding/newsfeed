@@ -42,7 +42,7 @@ newsfeed/
 
 - 서비스별 DB 분리 (posts / users·follows / feed 읽기 모델).
 - 피드 캐시 Redis Cluster 전환, 포스트 DB 샤딩(authorId 기준) 검토.
-- 관측성: 분산 트레이싱(Micrometer + OTel), 서비스별 대시보드.
+- 관측성: 지표·경보·대시보드는 이미 있다(케이스 08). 분리 시 추가할 것은 분산 트레이싱(Micrometer + OTel) — outbox 행에 traceparent를 저장해 Kafka 헤더로 넘겨야 글 작성 → 팬아웃이 한 trace로 이어진다 — 과 서비스별 대시보드.
 - 처리율 제한 고도화(토큰 버킷), 팬아웃 메시지 분할(팔로워 범위별 서브 태스크).
 
 ## Transactional Outbox (적용됨)
