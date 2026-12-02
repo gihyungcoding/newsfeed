@@ -3,8 +3,14 @@ package com.newsfeed.common.cache;
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
+import io.github.resilience4j.micrometer.tagged.TaggedCircuitBreakerMetrics;
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -46,9 +52,14 @@ public class RedisGuard {
     private final Set<String> pendingInvalidations = ConcurrentHashMap.newKeySet();
 
     public RedisGuard(StringRedisTemplate redisTemplate, RedisGuardProperties properties) {
+        this(redisTemplate, properties, new SimpleMeterRegistry());
+    }
+
+    @Autowired
+    public RedisGuard(StringRedisTemplate redisTemplate, RedisGuardProperties properties, MeterRegistry meterRegistry) {
         this.redisTemplate = redisTemplate;
         this.maxPendingInvalidations = properties.maxPendingInvalidations();
-        this.breaker = CircuitBreaker.of("redis", CircuitBreakerConfig.custom()
+        CircuitBreakerRegistry registry = CircuitBreakerRegistry.of(CircuitBreakerConfig.custom()
                 .failureRateThreshold(50)
                 .minimumNumberOfCalls(properties.minimumCalls())
                 .slidingWindowSize(Math.max(properties.minimumCalls(), 20))
@@ -57,6 +68,14 @@ public class RedisGuard {
                 .automaticTransitionFromOpenToHalfOpenEnabled(true)
                 .recordExceptions(DataAccessException.class) // Redis 연결 실패·타임아웃만 센다
                 .build());
+        this.breaker = registry.circuitBreaker("redis");
+        // resilience4j.circuitbreaker.state / .failure.rate / .calls / .not.permitted.calls {name=redis}
+        // 운영 경보는 "state{state=open} == 1 이 N초 이상"과 not.permitted.calls 증가율로 건다
+        TaggedCircuitBreakerMetrics.ofCircuitBreakerRegistry(registry).bindTo(meterRegistry);
+        // 복구 후 지울 키가 쌓이는 동안 = 캐시가 DB와 어긋나 있을 수 있는 키의 수
+        Gauge.builder("newsfeed.redis.pending.invalidations", pendingInvalidations, Set::size)
+                .description("Redis 장애 중 갱신을 놓쳐 복구 후 삭제를 기다리는 캐시 키 수")
+                .register(meterRegistry);
         breaker.getEventPublisher().onStateTransition(e ->
                 log.warn("Redis 서킷 {} → {}", e.getStateTransition().getFromState(), e.getStateTransition().getToState()));
     }
@@ -103,10 +122,16 @@ public class RedisGuard {
         return pendingInvalidations.size();
     }
 
-    /** Redis가 돌아오면 갱신을 놓친 키를 지운다. 지워진 캐시는 다음 조회 때 DB 값으로 다시 채워진다. */
+    /**
+     * Redis가 돌아오면 갱신을 놓친 키를 지운다. 지워진 캐시는 다음 조회 때 DB 값으로 다시 채워진다.
+     *
+     * <p>CLOSED뿐 아니라 HALF_OPEN에서도 시도한다. HALF_OPEN은 시험 호출이 성공해야 닫히는데, 요청이 없으면
+     * 영영 닫히지 않아 정리도 영영 미뤄진다. 또 HALF_OPEN의 시험 조회가 정리 전의 낡은 캐시를 읽을 수 있다.
+     * 이 DEL 호출 자체가 시험 호출 역할을 하므로, 정리가 서킷을 닫는 계기도 된다.
+     */
     @Scheduled(fixedDelay = 1_000)
     void drainPendingInvalidations() {
-        if (pendingInvalidations.isEmpty() || breaker.getState() != CircuitBreaker.State.CLOSED) {
+        if (pendingInvalidations.isEmpty() || breaker.getState() == CircuitBreaker.State.OPEN) {
             return;
         }
         List<String> batch = new ArrayList<>(DRAIN_BATCH);
