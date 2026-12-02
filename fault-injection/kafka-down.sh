@@ -4,7 +4,7 @@
 # 사용법: fault-injection/kafka-down.sh <down_seconds> [crash]
 #   down_seconds  브로커를 내려 둘 시간(초)
 #   crash         지정하면 브로커가 내려간 동안 앱 프로세스를 kill -9 한다 (배포·장애로 인한 재시작).
-#                 재시작은 스크립트가 하지 않는다 — 출력 안내에 따라 앱을 다시 띄운 뒤 Enter.
+#                 재시작은 스크립트가 하지 않는다 — 앱을 다시 띄우면 health가 UP이 될 때까지(최대 3분) 기다린다.
 #   앱이 BASE_URL(기본 http://localhost:8082)에 떠 있고 docker-compose 인프라가 실행 중이어야 한다.
 set -euo pipefail
 
@@ -34,7 +34,7 @@ wait_feed "$follower" "$before" 15 && echo "[정상] 장애 전 글 $before 이 
 
 echo "== Kafka 중지"
 docker stop newsfeed-kafka >/dev/null
-start=$(date +%s.%N 2>/dev/null || python3 -c 'import time;print(time.time())')
+start=$(python3 -c 'import time;print(time.time())')
 during=$(create_post "$author" "during-$TAG")
 end=$(python3 -c 'import time;print(time.time())')
 printf "[장애 중] 글 %s 작성 응답 시간: %.1fs (작성자 목록에는 저장됨)\n" "$during" "$(python3 -c "print($end-$start)")"
@@ -50,7 +50,8 @@ docker start newsfeed-kafka >/dev/null
 until docker inspect -f '{{.State.Health.Status}}' newsfeed-kafka | grep -q healthy; do sleep 1; done
 
 if [ -n "$CRASH" ]; then
-  read -r -p "앱을 다시 띄운 뒤 Enter: " _
+  echo "== 앱 재시작 대기 ($BASE_URL/actuator/health)"
+  for _ in $(seq 1 180); do curl -sf -o /dev/null "$BASE_URL/actuator/health" && break; sleep 1; done
 fi
 
 if wait_feed "$follower" "$during" 60; then

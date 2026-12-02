@@ -35,6 +35,12 @@ spring:
     producer:
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
       value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      # 발행은 outbox 릴레이 스레드만 한다. 브로커 장애 시 send()가 오래 붙잡혀 있지 않고 빨리 실패해야
+      # 릴레이가 다음 주기에 재시도한다 (기본값: 메타데이터 대기 60초, 전달 제한 120초).
+      properties:
+        max.block.ms: 5000
+        request.timeout.ms: 5000
+        delivery.timeout.ms: 10000
     consumer:
       group-id: newsfeed-fanout
       auto-offset-reset: earliest
@@ -56,3 +62,7 @@ newsfeed:
     max-size: 500                # Sorted Set 상한
   rate-limit:
     requests-per-second: 50
+  outbox:                        # post-created 등 이벤트 발행 (Transactional Outbox)
+    poll-interval: 200ms         # 미발행 이벤트 확인 주기 — 정상 시 발행 지연의 상한
+    batch-size: 100
+    send-timeout: 10s            # 배치의 브로커 응답 대기 상한 (delivery.timeout.ms와 맞춤)
