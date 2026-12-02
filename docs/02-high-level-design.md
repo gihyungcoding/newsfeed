@@ -61,12 +61,13 @@ sequenceDiagram
     participant FC as Redis (feed 캐시)
 
     U->>W: POST /api/posts
-    W->>DB: 포스트 저장
-    W->>PC: 포스트 캐시 적재
-    W->>K: post-created 이벤트 발행
+    W->>DB: 포스트 + outbox 이벤트 저장 (한 트랜잭션)
+    W->>PC: 포스트 캐시 적재 (커밋 후)
     W-->>U: 201 Created (즉시 응답)
 
-    Note over K,FW: 여기서부터 비동기
+    Note over DB,FW: 여기서부터 비동기
+    W->>DB: outbox 릴레이가 미발행 이벤트 조회 (200ms 주기)
+    W->>K: post-created 발행 → 브로커 확인 후 outbox 행 삭제
     K->>FW: 이벤트 소비
     FW->>FDB: A의 팔로워 목록 조회 (배치)
     alt A가 일반 사용자
