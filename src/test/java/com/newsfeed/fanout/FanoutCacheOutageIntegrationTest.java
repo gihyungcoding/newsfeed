@@ -21,11 +21,10 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.newsfeed.support.ApiFixtures.createPost;
 import static com.newsfeed.support.ApiFixtures.createUser;
+import static com.newsfeed.support.ApiFixtures.followAndSettle;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doAnswer;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
  * 피드 캐시 장애는 메시지의 문제가 아니므로, 메시지 결함용 정책(재시도 5회 후 DLT)으로 버리면 안 된다.
@@ -55,8 +54,7 @@ class FanoutCacheOutageIntegrationTest {
     void 피드_캐시_장애가_길어져도_팬아웃은_DLT로_버려지지_않고_복구_후_처리된다() throws Exception {
         long author = createUser(mockMvc, "cache-outage-author", "Author");
         long follower = createUser(mockMvc, "cache-outage-follower", "Follower");
-        mockMvc.perform(post("/api/users/{id}/follow", author).header("X-USER-ID", follower))
-                .andExpect(status().isNoContent());
+        followAndSettle(mockMvc, redisTemplate, follower, author);
         // 피드 키가 있는 팔로워. 자리표시 멤버는 실제 postId와 겹치지 않는 값으로 둔다(새 컨텍스트의 첫 글 id는 1이다)
         redisTemplate.opsForZSet().add(RedisKeys.feed(follower), SortableMember.encode(PLACEHOLDER_POST_ID), 0);
 

@@ -20,6 +20,7 @@ import java.util.regex.Pattern;
 
 import static com.newsfeed.support.ApiFixtures.createPost;
 import static com.newsfeed.support.ApiFixtures.createUser;
+import static com.newsfeed.support.ApiFixtures.followAndSettle;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -91,8 +92,7 @@ class SameMillisecondPaginationIntegrationTest {
         // 팔로우 전에 발행된 글들의 팬아웃 이벤트가 소비될 시간을 준다. 팔로우 이후에 소비되면
         // 원래(서로 다른) 작성시각으로 피드에 들어가 같은 밀리초 상황이 깨질 수 있다.
         Thread.sleep(1500);
-        mockMvc.perform(post("/api/users/{id}/follow", alice).header("X-USER-ID", bob))
-                .andExpect(status().isNoContent());
+        followAndSettle(mockMvc, redisTemplate, bob, alice);
         redisTemplate.delete(RedisKeys.feed(bob)); // 첫 조회가 DB(같은 created_at)에서 피드를 재구성하게 한다
 
         List<Long> seen = pageThrough(() -> get("/api/feed").header("X-USER-ID", bob), "postId");

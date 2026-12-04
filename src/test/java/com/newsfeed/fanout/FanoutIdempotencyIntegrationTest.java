@@ -18,9 +18,8 @@ import java.time.Instant;
 import java.util.Set;
 
 import static com.newsfeed.support.ApiFixtures.createUser;
+import static com.newsfeed.support.ApiFixtures.followAndSettle;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
  * post-created는 at-least-once로 전달된다(outbox 릴레이 재전송, 컨슈머 리밸런스). 이벤트 ID로 걸러내는
@@ -72,8 +71,7 @@ class FanoutIdempotencyIntegrationTest {
     /** 팬아웃은 피드 키가 있는 팔로워에게만 쓰므로, 키를 먼저 만들어 둔다. */
     private long followerWithFeed(long author, String username) throws Exception {
         long follower = createUser(mockMvc, username, "Follower");
-        mockMvc.perform(post("/api/users/{id}/follow", author).header("X-USER-ID", follower))
-                .andExpect(status().isNoContent());
+        followAndSettle(mockMvc, redisTemplate, follower, author);
         redisTemplate.opsForZSet().add(RedisKeys.feed(follower), SortableMember.encode(1L), 0);
         return follower;
     }

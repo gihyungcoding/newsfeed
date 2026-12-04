@@ -56,6 +56,7 @@ fanout     → user     GetFollowCountsUseCase, GetFollowerIdsUseCase
 feed       → user     GetCelebrityFolloweesUseCase, GetUserSummaryUseCase
 feed       → post     GetPostsByIdsUseCase, GetRecentPostsByAuthorUseCase
 feed       → engagement GetLikedPostIdsUseCase
+user ⇢ (Kafka 토픽) ⇢ feed       ← follow-changed
 post ⇢ (Kafka 토픽) ⇢ fanout     ← 클래스 의존 없음, 토픽 이름과 JSON 스키마만 공유
 ```
 
@@ -140,7 +141,7 @@ curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'    # likeCount=1, replyCount=
 ./gradlew test      # Docker 필요 (Testcontainers가 MySQL·Redis·Kafka를 띄움)
 ```
 
-**135개 테스트, 모두 통과.**
+**139개 테스트, 모두 통과.**
 
 | 종류 | 대상 |
 |------|------|
@@ -174,6 +175,7 @@ curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'    # likeCount=1, replyCount=
 | [07](docs/case-studies/07-redis-outage-total-failure.md) | 캐시(Redis)가 멈추면 서비스 전체가 멈춤 | 장애 주입 | 60초 기본 타임아웃과 첫 관문(처리율 제한)·헬스 체크의 숨은 의존, 기능별 장애 시 동작(fail-open·DB 대체·bulkhead), 서킷 브레이커, 갱신을 놓친 캐시는 복구 후 삭제, 메시지 결함과 인프라 장애의 재시도 정책 분리 |
 | [08](docs/case-studies/08-failure-detection-observability.md) | 장애를 고쳤지만 장애가 났다는 것을 알 방법이 없음 | 케이스 05·07 리뷰 → 장애 주입으로 탐지 시간 측정 | 장애 유형별 가장 이른 신호 선택(건수 대신 가장 오래된 미발행 이벤트 나이), 증상에만 경보, 진동하는 서킷 상태와 `for` 조건의 결함, 탐지 24초(Redis)·40초(Kafka) |
 | [09](docs/case-studies/09-post-deletion-spread-copies.md) | 이미 수천 곳에 복사된 글을 지우는 문제 | 설계 검토 → 명세 테스트 | 역팬아웃 대신 읽을 때 거르기, look-aside 채우기와 경쟁하지 않는 삭제 표시(tombstone), 페이지 중간 삭제와 커서 |
+| [10](docs/case-studies/10-follow-change-existing-feed.md) | 팔로우를 바꿔도 이미 만들어진 피드가 그대로임 | 알려진 한계 → 재현 테스트 | 증분 갱신 대신 무효화+재구성(순서·중복 무관), outbox로 순환 의존 회피, 낡은 재구성을 막는 무효화 토큰 |
 
 ## 개발 중 실제로 겪고 해결한 문제들
 
@@ -189,7 +191,7 @@ curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'    # likeCount=1, replyCount=
 ## 알려진 한계와 다음 단계
 
 - **DLT 재처리 도구 없음**: DLT 적재는 경보로 탐지되지만(케이스 08), 원인을 고친 뒤 원래 토픽으로 되돌리는 작업은 수동입니다. 분산 트레이싱·알림 라우팅(Alertmanager)도 아직 없습니다 → [케이스 08](docs/case-studies/08-failure-detection-observability.md) §5
-- celebrity 포스트의 **깊은 페이지네이션 미지원** (`author-posts` 캐시는 최근 100개), 언팔로우 시 피드 캐시 소급 정리 없음 → [docs/03-detailed-design.md §3.4](docs/03-detailed-design.md)
+- celebrity 포스트의 **깊은 페이지네이션 미지원** (`author-posts` 캐시는 최근 100개) → [docs/03-detailed-design.md §3.4](docs/03-detailed-design.md)
 - 인증은 헤더 신뢰 방식, 처리율 제한은 고정 윈도 — 각각 JWT / 토큰 버킷으로 교체 지점이 한 곳에 격리되어 있음
 - 이미지·비디오(CDN), 알림, 랭킹, 다중 리전은 범위 밖
 - **마이크로서비스 분리**: Gradle 멀티모듈 → 팬아웃 워커(인바운드가 Kafka뿐이라 첫 추출 대상) → 나머지 서비스 → DB 분리 순서의 로드맵

@@ -80,4 +80,32 @@ public final class CollectionCacheScripts {
         Long filled = redisTemplate.execute(ZSET_FILL_IF_ABSENT, List.of(key), args.toArray());
         return filled != null && filled == 1;
     }
+
+    /** KEYS: 대상, 토큰 / ARGV: 기대 토큰, 상한, TTL(ms), score1, member1, ... 토큰이 바뀌었으면 0. */
+    private static final RedisScript<Long> ZSET_FILL_IF_ABSENT_AND_UNCHANGED = RedisScript.of("""
+            if (redis.call('GET', KEYS[2]) or '') ~= ARGV[1] then return 0 end
+            if redis.call('EXISTS', KEYS[1]) == 1 or #ARGV < 5 then return 1 end
+            for i = 4, #ARGV, 2 do
+              redis.call('ZADD', KEYS[1], ARGV[i], ARGV[i + 1])
+            end
+            redis.call('ZREMRANGEBYRANK', KEYS[1], 0, -(tonumber(ARGV[2]) + 1))
+            redis.call('PEXPIRE', KEYS[1], ARGV[3])
+            return 1
+            """, Long.class);
+
+    /** 토큰이 기대값 그대로일 때만 채운다. 비교와 쓰기가 한 스크립트라 그 사이에 무효화가 끼어들 수 없다. */
+    public static boolean zsetFillIfAbsentAndUnchanged(StringRedisTemplate redisTemplate, String key, String tokenKey,
+                                                       String expectedToken, List<ScoredMember> entries,
+                                                       int capacity, Duration ttl) {
+        List<String> args = new ArrayList<>(3 + entries.size() * 2);
+        args.add(expectedToken);
+        args.add(String.valueOf(capacity));
+        args.add(String.valueOf(ttl.toMillis()));
+        for (ScoredMember entry : entries) {
+            args.add(String.valueOf(entry.score()));
+            args.add(entry.member());
+        }
+        Long result = redisTemplate.execute(ZSET_FILL_IF_ABSENT_AND_UNCHANGED, List.of(key, tokenKey), args.toArray());
+        return result != null && result == 1;
+    }
 }

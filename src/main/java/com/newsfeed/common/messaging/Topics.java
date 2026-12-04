@@ -12,4 +12,7 @@ public final class Topics {
     }
 
     public static final String POST_CREATED = "post-created";
+
+    /** 팔로우 관계가 바뀜 — 키는 followerId. */
+    public static final String FOLLOW_CHANGED = "follow-changed";
 }

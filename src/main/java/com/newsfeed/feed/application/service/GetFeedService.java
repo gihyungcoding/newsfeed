@@ -46,6 +46,8 @@ public class GetFeedService implements GetFeedUseCase {
     private static final Comparator<PostRef> NEWEST_FIRST =
             Comparator.comparingLong(PostRef::createdAtEpochMillis).thenComparingLong(PostRef::postId).reversed();
 
+    private static final int MAX_REBUILD_ATTEMPTS = 3;
+
     private final FeedCachePort feedCachePort;
     private final GetCelebrityFolloweesUseCase getCelebrityFolloweesUseCase;
     private final GetFollowingIdsUseCase getFollowingIdsUseCase;
@@ -185,18 +187,30 @@ public class GetFeedService implements GetFeedUseCase {
      * 시도한다. 이때 비용은 팔로잉 목록 조회(인덱스 범위 조회) 한 번이라 감수한다.
      */
     private void rebuildFeedCache(long userId, List<Long> celebrityIds) {
+        for (int attempt = 0; attempt < MAX_REBUILD_ATTEMPTS; attempt++) {
+            if (tryRebuild(userId, celebrityIds)) {
+                return;
+            }
+        }
+        // 재구성하는 동안 팔로우가 계속 바뀐다 — 이번 요청은 캐시 없이 DB에서 조립한다
+        throw new CacheUnavailableException("피드 재구성 중 무효화 반복", null);
+    }
+
+    /** @return 재구성 중 팔로우 관계가 바뀌어 결과를 버렸으면 false */
+    private boolean tryRebuild(long userId, List<Long> celebrityIds) {
+        String token = feedCachePort.token(userId); // 반드시 팔로잉을 읽기 전에
         Set<Long> celebrities = Set.copyOf(celebrityIds);
         List<Long> authorIds = getFollowingIdsUseCase.followingIds(userId).stream()
                 .filter(id -> !celebrities.contains(id))
                 .toList();
         if (authorIds.isEmpty()) {
-            return;
+            return true;
         }
         List<PushedPost> entries = getRecentPostRefsByAuthorsUseCase
                 .recentByAuthors(authorIds, feedCacheProperties.maxSize()).stream()
                 .map(ref -> new PushedPost(ref.postId(), ref.createdAtEpochMillis()))
                 .toList();
-        feedCachePort.fillIfAbsent(userId, entries);
+        return feedCachePort.fillIfAbsent(userId, token, entries);
     }
 
     private FeedItem toFeedItem(PostView view, GetUserSummaryUseCase.UserSummary summary, Set<Long> likedPostIds) {

@@ -22,6 +22,7 @@ import java.util.function.Predicate;
 
 import static com.newsfeed.support.ApiFixtures.createPost;
 import static com.newsfeed.support.ApiFixtures.createUser;
+import static com.newsfeed.support.ApiFixtures.followAndSettle;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -58,8 +59,7 @@ class RedisOutageIntegrationTest {
     void Redis가_멈춰도_조회와_쓰기가_빠르게_응답하고_복구_후_장애_중의_쓰기가_반영된다() throws Exception {
         long author = createUser(mockMvc, "outage-author", "Author");
         long follower = createUser(mockMvc, "outage-follower", "Follower");
-        mockMvc.perform(post("/api/users/{id}/follow", author).header("X-USER-ID", follower))
-                .andExpect(status().isNoContent());
+        followAndSettle(mockMvc, redisTemplate, follower, author);
         long before = createPost(mockMvc, author, "장애 전");
         awaitFeed(follower, body -> body.contains("\"postId\":" + before + ","));
         // 횟수 캐시가 채워져 있는 상태 — 장애 중 좋아요가 이 캐시를 갱신하지 못한다

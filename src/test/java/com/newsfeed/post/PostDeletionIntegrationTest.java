@@ -9,6 +9,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.time.Duration;
@@ -20,6 +21,7 @@ import java.util.regex.Pattern;
 
 import static com.newsfeed.support.ApiFixtures.createPost;
 import static com.newsfeed.support.ApiFixtures.createUser;
+import static com.newsfeed.support.ApiFixtures.followAndSettle;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -37,6 +39,8 @@ class PostDeletionIntegrationTest {
 
     @Autowired
     MockMvc mockMvc;
+    @Autowired
+    StringRedisTemplate redisTemplate;
     @Autowired
     ProcessPostCreatedUseCase processPostCreatedUseCase;
     @Autowired
@@ -136,8 +140,7 @@ class PostDeletionIntegrationTest {
 
     private long followerOf(long author, String username) throws Exception {
         long follower = createUser(mockMvc, username, "Follower");
-        mockMvc.perform(post("/api/users/{id}/follow", author).header("X-USER-ID", follower))
-                .andExpect(status().isNoContent());
+        followAndSettle(mockMvc, redisTemplate, follower, author);
         return follower;
     }
 

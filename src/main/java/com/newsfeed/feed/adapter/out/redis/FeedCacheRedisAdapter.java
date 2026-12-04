@@ -12,12 +12,14 @@ import com.newsfeed.feed.application.port.out.FeedCachePort;
 import com.newsfeed.feed.domain.PushedPost;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ZSetOperations;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * feed:{userId} 캐시. score = 작성시각(epoch millis), member = SortableMember(postId).
@@ -36,6 +38,15 @@ class FeedCacheRedisAdapter implements FeedCachePort {
 
     private static final Comparator<PushedPost> NEWEST_FIRST =
             Comparator.comparingLong(PushedPost::createdAtEpochMillis).thenComparingLong(PushedPost::postId).reversed();
+
+    /** 토큰은 진행 중인 재구성(수 초)보다 오래 살기만 하면 된다. 없으면 빈 토큰으로 본다. */
+    private static final Duration TOKEN_TTL = Duration.ofHours(1);
+
+    /** KEYS: 피드, 토큰 / ARGV: 새 토큰, TTL(ms). 매번 새 난수라, 만료 뒤 같은 값이 다시 나오는 일이 없다. */
+    private static final RedisScript<Long> INVALIDATE = RedisScript.of("""
+            redis.call('SET', KEYS[2], ARGV[1], 'PX', ARGV[2])
+            return redis.call('DEL', KEYS[1])
+            """, Long.class);
 
     private final StringRedisTemplate redisTemplate;
     private final RedisGuard guard;
@@ -85,14 +96,31 @@ class FeedCacheRedisAdapter implements FeedCachePort {
     }
 
     @Override
-    public void fillIfAbsent(long userId, List<PushedPost> entries) {
-        guard.fill(() -> fillIfAbsentDirect(userId, entries));
+    public String token(long userId) {
+        return guard.require(() -> {
+            String token = redisTemplate.opsForValue().get(RedisKeys.feedToken(userId));
+            return token == null ? "" : token;
+        });
     }
 
-    private void fillIfAbsentDirect(long userId, List<PushedPost> entries) {
-        CollectionCacheScripts.zsetFillIfAbsent(redisTemplate, RedisKeys.feed(userId),
+    @Override
+    public boolean fillIfAbsent(long userId, String token, List<PushedPost> entries) {
+        // 채우지 못한 것(Redis 장애)은 낡은 것과 다르다 — 기존처럼 다음 조회가 다시 채운다
+        return guard.read(() -> fillDirect(userId, token, entries), true);
+    }
+
+    private boolean fillDirect(long userId, String token, List<PushedPost> entries) {
+        return CollectionCacheScripts.zsetFillIfAbsentAndUnchanged(redisTemplate,
+                RedisKeys.feed(userId), RedisKeys.feedToken(userId), token,
                 entries.stream().map(e -> new ScoredMember(SortableMember.encode(e.postId()), e.createdAtEpochMillis())).toList(),
                 feedCacheProperties.maxSize(),
                 JitteredTtl.of(Duration.ofDays(feedCacheProperties.cacheTtlDays()), 0.1));
+    }
+
+    @Override
+    public void invalidate(long userId) {
+        guard.require(() -> redisTemplate.execute(INVALIDATE,
+                List.of(RedisKeys.feed(userId), RedisKeys.feedToken(userId)),
+                UUID.randomUUID().toString(), String.valueOf(TOKEN_TTL.toMillis())));
     }
 }
