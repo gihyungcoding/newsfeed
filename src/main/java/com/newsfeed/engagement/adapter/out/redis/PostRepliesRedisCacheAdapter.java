@@ -2,6 +2,7 @@ package com.newsfeed.engagement.adapter.out.redis;
 
 import com.newsfeed.common.cache.CollectionCacheScripts;
 import com.newsfeed.common.cache.CollectionCacheScripts.ScoredMember;
+import com.newsfeed.common.cache.CollectionCacheScripts.Target;
 import com.newsfeed.common.cache.JitteredTtl;
 import com.newsfeed.common.cache.RedisGuard;
 import com.newsfeed.common.cache.RedisKeys;
@@ -34,19 +35,31 @@ class PostRepliesRedisCacheAdapter implements PostRepliesCachePort {
     }
 
     private void pushIfPresentDirect(long postId, long replyId, long createdAtEpochMillis) {
-        CollectionCacheScripts.zsetAddIfPresent(redisTemplate, List.of(RedisKeys.postReplies(postId)),
+        CollectionCacheScripts.zsetAddIfPresentOrSignal(redisTemplate, List.of(target(postId)),
                 SortableMember.encode(replyId), createdAtEpochMillis, CAPACITY, JitteredTtl.of(BASE_TTL, 0.1));
     }
 
     @Override
-    public void fillIfAbsent(long postId, List<Entry> entries) {
-        guard.fill(() -> fillIfAbsentDirect(postId, entries));
+    public String beginFill(long postId) {
+        return guard.read(() -> CollectionCacheScripts.beginFill(redisTemplate, RedisKeys.postRepliesToken(postId)), null);
     }
 
-    private void fillIfAbsentDirect(long postId, List<Entry> entries) {
-        CollectionCacheScripts.zsetFillIfAbsent(redisTemplate, RedisKeys.postReplies(postId),
+    @Override
+    public void fillIfAbsent(long postId, String token, List<Entry> entries) {
+        if (token == null) {
+            return;
+        }
+        guard.fill(() -> fillIfAbsentDirect(postId, token, entries));
+    }
+
+    private void fillIfAbsentDirect(long postId, String token, List<Entry> entries) {
+        CollectionCacheScripts.zsetFillIfAbsentAndUnchanged(redisTemplate, target(postId), token,
                 entries.stream().map(e -> new ScoredMember(SortableMember.encode(e.replyId()), e.createdAtEpochMillis())).toList(),
                 CAPACITY, JitteredTtl.of(BASE_TTL, 0.1));
+    }
+
+    private static Target target(long postId) {
+        return new Target(RedisKeys.postReplies(postId), RedisKeys.postRepliesToken(postId));
     }
 
     @Override

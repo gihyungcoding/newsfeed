@@ -2,6 +2,7 @@ package com.newsfeed.post.adapter.out.redis;
 
 import com.newsfeed.common.cache.CollectionCacheScripts;
 import com.newsfeed.common.cache.CollectionCacheScripts.ScoredMember;
+import com.newsfeed.common.cache.CollectionCacheScripts.Target;
 import com.newsfeed.common.cache.JitteredTtl;
 import com.newsfeed.common.cache.RedisGuard;
 import com.newsfeed.common.cache.RedisKeys;
@@ -35,17 +36,25 @@ class AuthorPostsRedisCacheAdapter implements AuthorPostsCachePort {
     }
 
     private void pushIfPresentDirect(long authorId, long postId, long createdAtEpochMillis) {
-        CollectionCacheScripts.zsetAddIfPresent(redisTemplate, List.of(RedisKeys.authorPosts(authorId)),
+        CollectionCacheScripts.zsetAddIfPresentOrSignal(redisTemplate, List.of(target(authorId)),
                 SortableMember.encode(postId), createdAtEpochMillis, CAPACITY, JitteredTtl.of(BASE_TTL, 0.1));
     }
 
     @Override
-    public void fillIfAbsent(long authorId, List<Entry> entries) {
-        guard.fill(() -> fillIfAbsentDirect(authorId, entries));
+    public String beginFill(long authorId) {
+        return guard.read(() -> CollectionCacheScripts.beginFill(redisTemplate, RedisKeys.authorPostsToken(authorId)), null);
     }
 
-    private void fillIfAbsentDirect(long authorId, List<Entry> entries) {
-        CollectionCacheScripts.zsetFillIfAbsent(redisTemplate, RedisKeys.authorPosts(authorId),
+    @Override
+    public void fillIfAbsent(long authorId, String token, List<Entry> entries) {
+        if (token == null) {
+            return; // 재구성을 시작하지 못했다 — 건너뛴 추가를 알 수 없으니 채우지 않는다
+        }
+        guard.fill(() -> fillIfAbsentDirect(authorId, token, entries));
+    }
+
+    private void fillIfAbsentDirect(long authorId, String token, List<Entry> entries) {
+        CollectionCacheScripts.zsetFillIfAbsentAndUnchanged(redisTemplate, target(authorId), token,
                 entries.stream().map(e -> new ScoredMember(SortableMember.encode(e.postId()), e.createdAtEpochMillis())).toList(),
                 CAPACITY, JitteredTtl.of(BASE_TTL, 0.1));
     }
@@ -66,6 +75,10 @@ class AuthorPostsRedisCacheAdapter implements AuthorPostsCachePort {
         return tuples.stream()
                 .map(t -> new Entry(SortableMember.decode(t.getValue()), t.getScore().longValue()))
                 .toList();
+    }
+
+    private static Target target(long authorId) {
+        return new Target(RedisKeys.authorPosts(authorId), RedisKeys.authorPostsToken(authorId));
     }
 
     @Override

@@ -19,7 +19,10 @@ public final class RedisKeys {
         return "feed:v2:" + userId;
     }
 
-    /** 피드 무효화 토큰 (String). 무효화될 때마다 새 값이 되어, 그 전에 시작한 재구성의 채우기를 막는다. */
+    /**
+     * 피드 재구성 토큰 (String). 재구성이 시작할 때 만들고, 무효화나 건너뛴 push가 있을 때마다 새 값이 되어
+     * 그 전에 시작한 재구성의 채우기를 막는다 (CollectionCacheScripts).
+     */
     public static String feedToken(long userId) {
         return "feed-token:" + userId;
     }
@@ -49,9 +52,19 @@ public final class RedisKeys {
         return "author-posts:v2:" + authorId;
     }
 
+    /** author-posts 재구성 토큰 (String). 재구성 중에 건너뛴 추가를 알린다 (CollectionCacheScripts). */
+    public static String authorPostsToken(long authorId) {
+        return "author-posts-token:" + authorId;
+    }
+
     /** 답글 ID 목록 (Sorted Set). */
     public static String postReplies(long postId) {
         return "post-replies:v2:" + postId;
+    }
+
+    /** post-replies 재구성 토큰 (String). 재구성 중에 건너뛴 추가를 알린다 (CollectionCacheScripts). */
+    public static String postRepliesToken(long postId) {
+        return "post-replies-token:" + postId;
     }
 
     /** 좋아요/답글 횟수 캐시 (Hash {likes, replies}). */

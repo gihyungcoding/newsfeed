@@ -20,6 +20,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
@@ -54,6 +55,7 @@ class GetRepliesServiceTest {
     @Test
     void 콜드_스타트면_캐시_용량만큼_채우고_요청_크기만_반환한다() {
         given(postRepliesCache.recentReplyIds(100L, 1)).willReturn(List.of());
+        given(postRepliesCache.beginFill(100L)).willReturn("t");
         given(replyRepository.findByPost(100L, null, PostRepliesCachePort.CAPACITY))
                 .willReturn(List.of(reply(2L, 2000), reply(1L, 1000)));
 
@@ -61,7 +63,10 @@ class GetRepliesServiceTest {
 
         assertThat(result.items()).extracting(Reply::id).containsExactly(2L);
         assertThat(result.nextCursor()).isEqualTo(new Cursor(2000L, 2L));
-        verify(postRepliesCache).fillIfAbsent(100L, List.of(new Entry(2L, 2000L), new Entry(1L, 1000L)));
+        var order = inOrder(postRepliesCache, replyRepository);
+        order.verify(postRepliesCache).beginFill(100L); // 반드시 DB를 읽기 전에
+        order.verify(replyRepository).findByPost(100L, null, PostRepliesCachePort.CAPACITY);
+        order.verify(postRepliesCache).fillIfAbsent(100L, "t", List.of(new Entry(2L, 2000L), new Entry(1L, 1000L)));
     }
 
     @Test
@@ -73,7 +78,7 @@ class GetRepliesServiceTest {
 
         assertThat(result.items()).extracting(Reply::id).containsExactly(1L);
         verify(postRepliesCache, never()).recentReplyIds(anyLong(), anyInt());
-        verify(postRepliesCache, never()).fillIfAbsent(anyLong(), any()); // 깊은 페이지는 캐시에 적재하지 않는다
+        verify(postRepliesCache, never()).fillIfAbsent(anyLong(), any(), any()); // 깊은 페이지는 캐시에 적재하지 않는다
     }
 
     @Test

@@ -2,6 +2,7 @@ package com.newsfeed.feed.adapter.out.redis;
 
 import com.newsfeed.common.cache.CollectionCacheScripts;
 import com.newsfeed.common.cache.CollectionCacheScripts.ScoredMember;
+import com.newsfeed.common.cache.CollectionCacheScripts.Target;
 import com.newsfeed.common.cache.JitteredTtl;
 import com.newsfeed.common.cache.RedisGuard;
 import com.newsfeed.common.cache.RedisKeys;
@@ -39,25 +40,11 @@ class FeedCacheRedisAdapter implements FeedCachePort {
     private static final Comparator<PushedPost> NEWEST_FIRST =
             Comparator.comparingLong(PushedPost::createdAtEpochMillis).thenComparingLong(PushedPost::postId).reversed();
 
-    /**
-     * 토큰은 진행 중인 재구성(수 초)보다 오래 살기만 하면 된다. 재구성 도중에 만료되면 채우기가 실패하고
-     * 다시 시도할 뿐이다. 재구성한 사용자마다 1시간 동안 키 하나가 남는다.
-     */
-    private static final Duration TOKEN_TTL = Duration.ofHours(1);
-
     /** KEYS: 피드, 토큰 / ARGV: 새 토큰, TTL(ms). 매번 새 난수라, 만료 뒤 같은 값이 다시 나오는 일이 없다. */
     private static final RedisScript<Long> INVALIDATE = RedisScript.of("""
             redis.call('SET', KEYS[2], ARGV[1], 'PX', ARGV[2])
             return redis.call('DEL', KEYS[1])
             """, Long.class);
-
-    /** KEYS: 토큰 / ARGV: 새 토큰, TTL(ms). 있으면 그대로, 없으면 만들어서 돌려준다. */
-    private static final RedisScript<String> BEGIN_REBUILD = RedisScript.of("""
-            local token = redis.call('GET', KEYS[1])
-            if token then return token end
-            redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2])
-            return ARGV[1]
-            """, String.class);
 
     private final StringRedisTemplate redisTemplate;
     private final RedisGuard guard;
@@ -108,8 +95,7 @@ class FeedCacheRedisAdapter implements FeedCachePort {
 
     @Override
     public String beginRebuild(long userId) {
-        return guard.require(() -> redisTemplate.execute(BEGIN_REBUILD, List.of(RedisKeys.feedToken(userId)),
-                UUID.randomUUID().toString(), String.valueOf(TOKEN_TTL.toMillis())));
+        return guard.require(() -> CollectionCacheScripts.beginFill(redisTemplate, RedisKeys.feedToken(userId)));
     }
 
     @Override
@@ -119,8 +105,7 @@ class FeedCacheRedisAdapter implements FeedCachePort {
     }
 
     private boolean fillDirect(long userId, String token, List<PushedPost> entries) {
-        return CollectionCacheScripts.zsetFillIfAbsentAndUnchanged(redisTemplate,
-                RedisKeys.feed(userId), RedisKeys.feedToken(userId), token,
+        return CollectionCacheScripts.zsetFillIfAbsentAndUnchanged(redisTemplate, target(userId), token,
                 entries.stream().map(e -> new ScoredMember(SortableMember.encode(e.postId()), e.createdAtEpochMillis())).toList(),
                 feedCacheProperties.maxSize(),
                 JitteredTtl.of(Duration.ofDays(feedCacheProperties.cacheTtlDays()), 0.1));
@@ -130,6 +115,10 @@ class FeedCacheRedisAdapter implements FeedCachePort {
     public void invalidate(long userId) {
         guard.require(() -> redisTemplate.execute(INVALIDATE,
                 List.of(RedisKeys.feed(userId), RedisKeys.feedToken(userId)),
-                UUID.randomUUID().toString(), String.valueOf(TOKEN_TTL.toMillis())));
+                UUID.randomUUID().toString(), String.valueOf(CollectionCacheScripts.FILL_TOKEN_TTL.toMillis())));
+    }
+
+    private static Target target(long userId) {
+        return new Target(RedisKeys.feed(userId), RedisKeys.feedToken(userId));
     }
 }
