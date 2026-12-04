@@ -19,6 +19,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
@@ -54,13 +55,18 @@ class GetRecentPostsByAuthorServiceTest {
     @Test
     void 콜드_스타트면_요청_크기가_아니라_캐시_용량만큼_채우고_요청_크기만_반환한다() {
         given(authorPostsCache.recentEntries(9L, 1)).willReturn(List.of());
+        given(authorPostsCache.beginFill(9L)).willReturn("t");
         given(postRepository.findByAuthor(9L, null, AuthorPostsCachePort.CAPACITY)).willReturn(List.of(post(2L), post(1L)));
 
         List<PostRef> result = service.recent(9L, 1);
 
         assertThat(result).containsExactly(new PostRef(2L, 2000L));
         // 1건만 요청했어도 캐시는 DB에서 읽은 전부로 채운다 — 이후 큰 요청이 1건짜리 캐시를 믿지 않도록
-        verify(authorPostsCache).fillIfAbsent(9L, List.of(new Entry(2L, 2000L), new Entry(1L, 1000L)));
+        // 토큰은 DB를 읽기 전에 받는다 — 읽은 뒤 쓴 글의 건너뛴 추가를 알아차리기 위해 (케이스 12)
+        var order = inOrder(authorPostsCache, postRepository);
+        order.verify(authorPostsCache).beginFill(9L);
+        order.verify(postRepository).findByAuthor(9L, null, AuthorPostsCachePort.CAPACITY);
+        order.verify(authorPostsCache).fillIfAbsent(9L, "t", List.of(new Entry(2L, 2000L), new Entry(1L, 1000L)));
     }
 
     @Test

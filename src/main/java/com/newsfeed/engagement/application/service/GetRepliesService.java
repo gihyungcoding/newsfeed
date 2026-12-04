@@ -45,8 +45,9 @@ public class GetRepliesService implements GetRepliesUseCase {
             return new PagedReplies(replies, nextCursor(replies, size));
         }
         // 콜드 스타트: 캐시를 요청 크기가 아니라 캐시 용량만큼 채운 뒤, 그중 요청 크기만 반환한다
+        String token = postRepliesCache.beginFill(postId); // 반드시 DB를 읽기 전에
         List<Reply> fromDb = replyRepository.findByPost(postId, null, PostRepliesCachePort.CAPACITY);
-        postRepliesCache.fillIfAbsent(postId, fromDb.stream()
+        postRepliesCache.fillIfAbsent(postId, token, fromDb.stream()
                 .map(r -> new PostRepliesCachePort.Entry(r.id(), r.createdAt().toEpochMilli()))
                 .toList());
         List<Reply> page = fromDb.stream().limit(size).toList();

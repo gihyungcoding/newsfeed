@@ -10,6 +10,7 @@ import java.util.List;
  * <p>완전성 규칙: 캐시가 있으면 그 작성자의 최근 포스트를 최대 {@link #CAPACITY}개까지 빠짐없이
  * 담고 있어야 한다. 그래서 새 글은 {@link #pushIfPresent 키가 있을 때만} 추가하고, 콜드 스타트
  * 재구성은 요청 크기가 아니라 {@link #CAPACITY}만큼 {@link #fillIfAbsent 키가 없을 때만} 채운다.
+ * 재구성은 DB를 읽기 전에 {@link #beginFill}을 불러, 그 사이에 건너뛴 추가가 있으면 채우지 않는다.
  */
 public interface AuthorPostsCachePort {
 
@@ -18,7 +19,14 @@ public interface AuthorPostsCachePort {
 
     void pushIfPresent(long authorId, long postId, long createdAtEpochMillis);
 
-    void fillIfAbsent(long authorId, List<Entry> entries);
+    /**
+     * 재구성을 시작한다 — DB를 읽기 <b>전에</b> 부른다. 돌려받은 토큰을 {@link #fillIfAbsent}에 넘긴다.
+     * Redis를 쓸 수 없으면 null — 그때는 채우지 않는다.
+     */
+    String beginFill(long authorId);
+
+    /** 키가 없고, token을 받은 뒤 건너뛴 추가가 없을 때만 채운다. 채우지 못해도 다음 조회가 다시 재구성한다. */
+    void fillIfAbsent(long authorId, String token, List<Entry> entries);
 
     /** 최근 항목(postId, 작성시각) 최대 limit개. 캐시가 없으면(콜드 스타트) 빈 목록 — 호출자가 DB로 fallback한다. */
     List<Entry> recentEntries(long authorId, int limit);

@@ -8,7 +8,7 @@ import java.util.List;
  * 그보다 깊은 페이지네이션은 호출자가 DB로 처리한다.
  *
  * <p>완전성 규칙: 새 답글은 키가 있을 때만 추가하고, 콜드 스타트 재구성은 키가 없을 때만
- * {@link #CAPACITY}만큼 채운다 (자세한 이유는 AuthorPostsCachePort 참고).
+ * {@link #CAPACITY}만큼 채운다. 재구성은 DB를 읽기 전에 {@link #beginFill}을 부른다 (자세한 이유는 AuthorPostsCachePort 참고).
  */
 public interface PostRepliesCachePort {
 
@@ -16,7 +16,11 @@ public interface PostRepliesCachePort {
 
     void pushIfPresent(long postId, long replyId, long createdAtEpochMillis);
 
-    void fillIfAbsent(long postId, List<Entry> entries);
+    /** 재구성을 시작한다 — DB를 읽기 전에 부른다. Redis를 쓸 수 없으면 null — 그때는 채우지 않는다. */
+    String beginFill(long postId);
+
+    /** 키가 없고, token을 받은 뒤 건너뛴 추가가 없을 때만 채운다. */
+    void fillIfAbsent(long postId, String token, List<Entry> entries);
 
     /** 캐시가 없으면(콜드 스타트) 빈 목록을 반환한다 — 호출자가 DB로 fallback한다. */
     List<Long> recentReplyIds(long postId, int limit);
