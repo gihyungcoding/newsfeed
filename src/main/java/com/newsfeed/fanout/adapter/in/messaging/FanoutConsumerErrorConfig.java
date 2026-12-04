@@ -38,8 +38,9 @@ public class FanoutConsumerErrorConfig {
     DefaultErrorHandler fanoutErrorHandler(KafkaTemplate<String, String> kafkaTemplate, FanoutInfraRetryProperties infraRetry,
                                            MeterRegistry meterRegistry) {
         DeadLetterPublishingRecoverer deadLetter = new DeadLetterPublishingRecoverer(kafkaTemplate,
-                (record, e) -> new TopicPartition(POST_CREATED_DLT, record.partition()));
-        // DLT에 들어간 메시지 = 팔로워 피드에 빠진 글. 0이 아니면 사람이 봐야 한다
+                (record, e) -> new TopicPartition(record.topic() + ".DLT", record.partition()));
+        // 이 처리기는 모든 리스너가 함께 쓴다. DLT는 원본 토픽별로 나눈다.
+        // DLT에 들어간 메시지 = 팔로워 피드에 빠진 글(post-created) 또는 반영되지 않은 팔로우(follow-changed). 0이 아니면 사람이 봐야 한다
         Counter deadLettered = Counter.builder("newsfeed.fanout.dead.letter")
                 .description("재시도로도 처리하지 못해 DLT로 옮긴 팬아웃 메시지 수").register(meterRegistry);
         ConsumerRecordRecoverer recoverer = (record, e) -> {
@@ -73,6 +74,11 @@ public class FanoutConsumerErrorConfig {
             }
         }
         return false;
+    }
+
+    @Bean
+    NewTopic followChangedDeadLetterTopic() {
+        return TopicBuilder.name(Topics.FOLLOW_CHANGED + ".DLT").partitions(3).replicas(1).build();
     }
 
     /** DLT는 원본과 같은 파티션 번호로 보내므로 파티션 수를 맞춘다. */

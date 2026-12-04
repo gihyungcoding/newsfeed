@@ -19,6 +19,11 @@ public final class RedisKeys {
         return "feed:v2:" + userId;
     }
 
+    /** 피드 무효화 토큰 (String). 무효화될 때마다 새 값이 되어, 그 전에 시작한 재구성의 채우기를 막는다. */
+    public static String feedToken(long userId) {
+        return "feed-token:" + userId;
+    }
+
     /** 사용자 프로필 캐시 (Hash). */
     public static String userProfile(long userId) {
         return "user:" + userId;

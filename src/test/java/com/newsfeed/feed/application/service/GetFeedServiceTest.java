@@ -41,6 +41,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
@@ -76,6 +77,8 @@ class GetFeedServiceTest {
     void setUp() {
         // 기본값: 피드 캐시가 이미 있는 상태. 콜드 스타트 테스트만 개별적으로 덮어쓴다.
         lenient().when(feedCachePort.exists(anyLong())).thenReturn(true);
+        lenient().when(feedCachePort.token(anyLong())).thenReturn("t");
+        lenient().when(feedCachePort.fillIfAbsent(anyLong(), anyString(), anyList())).thenReturn(true);
         lenient().when(getLikedPostIdsUseCase.likedPostIds(anyList(), anyLong())).thenReturn(Set.of());
         lenient().when(getPostsByIdsUseCase.list(anyList())).thenAnswer(inv -> ((List<Long>) inv.getArgument(0))
                 .stream().filter(posts::containsKey).map(posts::get).toList());
@@ -119,7 +122,7 @@ class GetFeedServiceTest {
         GetFeedUseCase.FeedPage page = service(1000).get(1L, null, 20);
 
         // celebrity(9)는 조회 시점 pull로 병합되므로 재구성 대상에서 빠진다
-        verify(feedCachePort).fillIfAbsent(1L, List.of(new PushedPost(100L, 3000L)));
+        verify(feedCachePort).fillIfAbsent(1L, "t", List.of(new PushedPost(100L, 3000L)));
         assertThat(page.items()).extracting(GetFeedUseCase.FeedItem::postId).containsExactly(100L);
     }
 
@@ -131,7 +134,7 @@ class GetFeedServiceTest {
         service(1000).get(1L, null, 20);
 
         verify(getFollowingIdsUseCase, never()).followingIds(anyLong());
-        verify(feedCachePort, never()).fillIfAbsent(anyLong(), anyList());
+        verify(feedCachePort, never()).fillIfAbsent(anyLong(), anyString(), anyList());
     }
 
     @Test
@@ -257,5 +260,19 @@ class GetFeedServiceTest {
             release.countDown();
             first.join();
         }
+    }
+
+    @Test
+    void 재구성_중_팔로우가_바뀌면_새_토큰으로_팔로잉을_다시_읽어_재구성한다() {
+        given(feedCachePort.exists(1L)).willReturn(false);
+        given(feedCachePort.token(1L)).willReturn("old", "new");
+        given(getFollowingIdsUseCase.followingIds(1L)).willReturn(List.of(2L), List.of(2L, 3L));
+        given(getRecentPostRefsByAuthorsUseCase.recentByAuthors(anyList(), anyInt())).willReturn(List.of());
+        given(feedCachePort.fillIfAbsent(1L, "old", List.of())).willReturn(false);
+
+        service(1000).get(1L, null, 20);
+
+        verify(feedCachePort).fillIfAbsent(1L, "new", List.of());
+        verify(getRecentPostRefsByAuthorsUseCase).recentByAuthors(List.of(2L, 3L), 500);
     }
 }

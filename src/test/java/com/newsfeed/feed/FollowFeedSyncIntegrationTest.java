@@ -3,6 +3,8 @@ package com.newsfeed.feed;
 import com.newsfeed.TestcontainersConfiguration;
 import com.newsfeed.common.cache.RedisKeys;
 import com.newsfeed.common.cache.SortableMember;
+import com.newsfeed.feed.application.port.out.FeedCachePort;
+import com.newsfeed.feed.domain.PushedPost;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -13,14 +15,15 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.function.Predicate;
 
 import static com.newsfeed.support.ApiFixtures.createPost;
 import static com.newsfeed.support.ApiFixtures.createUser;
+import static com.newsfeed.support.ApiFixtures.followAndSettle;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /** 피드 캐시가 이미 있는 사용자의 팔로우 변경이 기존 피드에 반영되는지 확인한다. */
@@ -31,6 +34,8 @@ class FollowFeedSyncIntegrationTest {
 
     @Autowired
     MockMvc mockMvc;
+    @Autowired
+    FeedCachePort feedCachePort;
     @Autowired
     StringRedisTemplate redisTemplate;
 
@@ -74,9 +79,22 @@ class FollowFeedSyncIntegrationTest {
         awaitFeed(reader, body -> contains(body, kept) && !contains(body, gone));
     }
 
+    @Test
+    void 무효화_전에_시작한_재구성은_낡은_결과를_채우지_못한다() {
+        long reader = 888_888_001L;
+        String token = feedCachePort.token(reader); // 요청 A: 재구성 시작, 옛 팔로잉을 읽음
+        feedCachePort.invalidate(reader);           // 팔로우 변경
+
+        boolean filled = feedCachePort.fillIfAbsent(reader, token, List.of(new PushedPost(1L, 1_000L)));
+
+        assertThat(filled).isFalse();
+        assertThat(redisTemplate.hasKey(RedisKeys.feed(reader))).isFalse();
+        assertThat(feedCachePort.fillIfAbsent(reader, feedCachePort.token(reader), List.of(new PushedPost(2L, 2_000L)))).isTrue();
+        assertThat(redisTemplate.hasKey(RedisKeys.feed(reader))).isTrue();
+    }
+
     private void follow(long follower, long target) throws Exception {
-        mockMvc.perform(post("/api/users/{id}/follow", target).header("X-USER-ID", follower))
-                .andExpect(status().isNoContent());
+        followAndSettle(mockMvc, redisTemplate, follower, target);
     }
 
     private void awaitFannedOut(long userId, long postId) throws Exception {

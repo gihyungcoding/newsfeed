@@ -18,9 +18,9 @@ import java.util.Set;
 
 import static com.newsfeed.support.ApiFixtures.createPost;
 import static com.newsfeed.support.ApiFixtures.createUser;
+import static com.newsfeed.support.ApiFixtures.followAndSettle;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
@@ -63,8 +63,7 @@ class PostFanoutIntegrationTest {
     }
 
     private void follow(long follower, long target) throws Exception {
-        mockMvc.perform(post("/api/users/{id}/follow", target).header("X-USER-ID", follower))
-                .andExpect(status().isNoContent());
+        followAndSettle(mockMvc, redisTemplate, follower, target);
     }
 
     private Set<String> awaitFeedContains(long followerId, long postId) throws InterruptedException {

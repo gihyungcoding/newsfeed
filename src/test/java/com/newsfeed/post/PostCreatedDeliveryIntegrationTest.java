@@ -11,6 +11,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.time.Duration;
@@ -19,6 +20,7 @@ import java.util.concurrent.CompletableFuture;
 
 import static com.newsfeed.support.ApiFixtures.createPost;
 import static com.newsfeed.support.ApiFixtures.createUser;
+import static com.newsfeed.support.ApiFixtures.followAndSettle;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.atLeast;
@@ -26,7 +28,6 @@ import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
@@ -42,6 +43,8 @@ class PostCreatedDeliveryIntegrationTest {
 
     @Autowired
     MockMvc mockMvc;
+    @Autowired
+    StringRedisTemplate redisTemplate;
 
     /** 자동 구성 빈의 타입이 KafkaTemplate<?, ?>라 같은 타입으로 받는다. */
     @MockitoSpyBean
@@ -51,8 +54,7 @@ class PostCreatedDeliveryIntegrationTest {
     void 커밋된_포스트는_발행이_한_번_실패해도_팔로워_피드에_도착한다() throws Exception {
         long author = createUser(mockMvc, "delivery-author", "Author");
         long follower = createUser(mockMvc, "delivery-follower", "Follower");
-        mockMvc.perform(post("/api/users/{id}/follow", author).header("X-USER-ID", follower))
-                .andExpect(status().isNoContent());
+        followAndSettle(mockMvc, redisTemplate, follower, author);
         long before = createPost(mockMvc, author, "장애 전");
         awaitFeedContains(follower, before); // 피드 키가 생긴다
 
