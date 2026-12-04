@@ -60,6 +60,7 @@ DELETE /api/users/{targetUserId}/follow
 - 응답 `204 No Content`
 - `400 Bad Request`: 자기 자신 팔로우
 - `409 Conflict`: 이미 팔로우 중 (POST의 경우)
+- 피드 반영은 비동기(정상 시 1초 이내): 팔로우한 사람의 지난 글이 들어오고, 언팔로우한 사람의 글이 빠진다
 
 ## 4.2 포스트 (post 컨텍스트)
 
@@ -193,3 +194,13 @@ X-USER-ID: 2
 - 헤더 `event-id`: outbox 행 id. 재전송돼도 같은 값이라 멱등하지 않은 컨슈머의 중복 제거 키로 쓴다
 - 처리 실패: 백오프 재시도 후 `post-created.DLT`
 - 컨슈머: 팬아웃 워커 (fanout 컨텍스트)
+
+### `follow-changed` 토픽
+
+```json
+{ "followerId": 2, "followeeId": 1, "following": true }
+```
+
+- 파티션 키: `followerId`, 발행: Transactional Outbox 릴레이(at-least-once)
+- 컨슈머: feed 컨텍스트 — `followerId`의 피드 캐시 무효화(순서·중복과 무관)
+- 처리 실패: 백오프 재시도 후 `follow-changed.DLT`

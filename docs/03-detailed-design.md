@@ -134,7 +134,7 @@ GET /api/feed?cursor={nextCursor}&size=20
 - **celebrity 깊은 페이지네이션 미지원**: celebrity pull은 `author-posts` 캐시(최근 100개)에서 가져오므로, 커서가 그보다 오래된 시점을 가리키면 celebrity 포스트는 병합 대상에서 빠진다. 일반 팔로잉의 push분은 `feed:{userId}`(최근 500개) 범위 안에서만 페이지네이션된다.
 - **`nextCursor` 휴리스틱**: 결과가 정확히 `size`개면 다음 페이지가 있다고 가정한다. 마지막 페이지가 정확히 `size`개로 끝나면 다음 호출이 빈 목록을 반환하며 자연 종료된다.
 - **글 삭제는 팔로워 피드를 소급 정리하지 않는다**: 남은 postId는 본문 조회에서 걸러지므로 보이지 않는다. 대신 페이지가 짧아질 수 있다 ([케이스 09](case-studies/09-post-deletion-spread-copies.md)).
-- **언팔로우는 피드 캐시를 소급 정리하지 않는다**: 이미 push된 postId는 TTL/상한(500개)으로 자연 소멸할 때까지 남는다.
+- **팔로우·언팔로우는 내 피드 캐시를 무효화한다**: `follow-changed` 이벤트(outbox → Kafka)로 지우고 다음 조회가 재구성한다. 무효화 전에 시작한 재구성은 토큰(`feed-token:{userId}`) 비교로 채우지 못한다 ([케이스 10](case-studies/10-follow-change-existing-feed.md)).
 - **조회 경로의 왕복 수**: 처음에는 postId마다 개별 Redis 호출이었고, 측정해 보니 피드 1회당 Redis 명령 129개·SQL 21개였다. 참조로 먼저 자른 뒤 확정된 글만 종류별 파이프라인으로 조회하도록 바꿔 왕복 약 10회·SQL 2회가 되었다 ([케이스 03](case-studies/03-feed-read-path-round-trips.md)). 파이프라인은 전용 커넥션이 필요하므로 Lettuce 커넥션 풀을 함께 둔다. 이후 celebrity 판정 조인을 캐싱해 정상 상태의 SQL은 좋아요 여부 1회다 ([케이스 04](case-studies/04-celebrity-followees-per-request-join.md)).
 
 ## 3.5 좋아요·답글 쓰기 경로 (engagement 컨텍스트)
