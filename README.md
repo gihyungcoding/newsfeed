@@ -176,6 +176,7 @@ curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'    # likeCount=1, replyCount=
 | [08](docs/case-studies/08-failure-detection-observability.md) | 장애를 고쳤지만 장애가 났다는 것을 알 방법이 없음 | 케이스 05·07 리뷰 → 장애 주입으로 탐지 시간 측정 | 장애 유형별 가장 이른 신호 선택(건수 대신 가장 오래된 미발행 이벤트 나이), 증상에만 경보, 진동하는 서킷 상태와 `for` 조건의 결함, 탐지 24초(Redis)·40초(Kafka) |
 | [09](docs/case-studies/09-post-deletion-spread-copies.md) | 이미 수천 곳에 복사된 글을 지우는 문제 | 설계 검토 → 명세 테스트 | 역팬아웃 대신 읽을 때 거르기, look-aside 채우기와 경쟁하지 않는 삭제 표시(tombstone), 페이지 중간 삭제와 커서 |
 | [10](docs/case-studies/10-follow-change-existing-feed.md) | 팔로우를 바꿔도 이미 만들어진 피드가 그대로임 | 알려진 한계 → 재현 테스트 | 증분 갱신 대신 무효화+재구성(순서·중복 무관), outbox로 순환 의존 회피, 낡은 재구성을 막는 무효화 토큰 |
+| [11](docs/case-studies/11-rebuild-vs-new-post-race.md) | 피드를 재구성하는 사이에 올라온 글이 빠짐 | 케이스 10에서 감수한 한계 → 재현 테스트 | "없으면 재구성이 채운다"는 전제의 시점 분석, 케이스 10의 토큰을 재구성 표시로 확장(비활성 팔로워에게는 키를 만들지 않음), 팬아웃 스크립트 비용 측정 |
 
 ## 개발 중 실제로 겪고 해결한 문제들
 
@@ -191,6 +192,7 @@ curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'    # likeCount=1, replyCount=
 ## 알려진 한계와 다음 단계
 
 - **DLT 재처리 도구 없음**: DLT 적재는 경보로 탐지되지만(케이스 08), 원인을 고친 뒤 원래 토픽으로 되돌리는 작업은 수동입니다. 분산 트레이싱·알림 라우팅(Alertmanager)도 아직 없습니다 → [케이스 08](docs/case-studies/08-failure-detection-observability.md) §5
+- **`author-posts`·`post-replies` 재구성 중의 새 항목 누락**: 피드와 같은 경쟁 창이 남아 있어, 빠진 항목은 TTL(1시간) 뒤에 돌아옵니다 → [케이스 11](docs/case-studies/11-rebuild-vs-new-post-race.md) §6
 - celebrity 포스트의 **깊은 페이지네이션 미지원** (`author-posts` 캐시는 최근 100개) → [docs/03-detailed-design.md §3.4](docs/03-detailed-design.md)
 - 인증은 헤더 신뢰 방식, 처리율 제한은 고정 윈도 — 각각 JWT / 토큰 버킷으로 교체 지점이 한 곳에 격리되어 있음
 - 이미지·비디오(CDN), 알림, 랭킹, 다중 리전은 범위 밖
