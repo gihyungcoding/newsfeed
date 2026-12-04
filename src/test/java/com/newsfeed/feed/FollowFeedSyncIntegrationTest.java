@@ -82,14 +82,14 @@ class FollowFeedSyncIntegrationTest {
     @Test
     void 무효화_전에_시작한_재구성은_낡은_결과를_채우지_못한다() {
         long reader = 888_888_001L;
-        String token = feedCachePort.token(reader); // 요청 A: 재구성 시작, 옛 팔로잉을 읽음
+        String token = feedCachePort.beginRebuild(reader); // 요청 A: 재구성 시작, 옛 팔로잉을 읽음
         feedCachePort.invalidate(reader);           // 팔로우 변경
 
         boolean filled = feedCachePort.fillIfAbsent(reader, token, List.of(new PushedPost(1L, 1_000L)));
 
         assertThat(filled).isFalse();
         assertThat(redisTemplate.hasKey(RedisKeys.feed(reader))).isFalse();
-        assertThat(feedCachePort.fillIfAbsent(reader, feedCachePort.token(reader), List.of(new PushedPost(2L, 2_000L)))).isTrue();
+        assertThat(feedCachePort.fillIfAbsent(reader, feedCachePort.beginRebuild(reader), List.of(new PushedPost(2L, 2_000L)))).isTrue();
         assertThat(redisTemplate.hasKey(RedisKeys.feed(reader))).isTrue();
     }
 

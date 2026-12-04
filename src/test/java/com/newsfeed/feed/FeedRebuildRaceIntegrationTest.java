@@ -36,7 +36,7 @@ class FeedRebuildRaceIntegrationTest {
     @Test
     void 재구성_중에_지나간_새_글의_팬아웃은_재구성을_다시_하게_만든다() {
         long reader = 888_889_001L;
-        String token = feedCachePort.token(reader);                 // 재구성 시작
+        String token = feedCachePort.beginRebuild(reader);                 // 재구성 시작
         List<PushedPost> fromDb = List.of(new PushedPost(1L, 1_000L)); // DB를 읽음 — 아직 글 2가 없다
         feedCacheWritePort.pushToFeeds(List.of(reader), 2L, 2_000L);    // 글 2 커밋 후 팬아웃: 캐시가 없어 건너뜀
 
@@ -45,7 +45,7 @@ class FeedRebuildRaceIntegrationTest {
         assertThat(filled).as("글 2가 빠진 결과로 피드를 채우면 안 된다").isFalse();
         assertThat(redisTemplate.hasKey(RedisKeys.feed(reader))).isFalse();
         // 다시 시도한 재구성은 글 2까지 읽어서 채운다
-        assertThat(feedCachePort.fillIfAbsent(reader, feedCachePort.token(reader),
+        assertThat(feedCachePort.fillIfAbsent(reader, feedCachePort.beginRebuild(reader),
                 List.of(new PushedPost(1L, 1_000L), new PushedPost(2L, 2_000L)))).isTrue();
         assertThat(redisTemplate.opsForZSet().score(RedisKeys.feed(reader), SortableMember.encode(2L))).isNotNull();
     }

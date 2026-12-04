@@ -192,13 +192,13 @@ public class GetFeedService implements GetFeedUseCase {
                 return;
             }
         }
-        // 재구성하는 동안 팔로우가 계속 바뀐다 — 이번 요청은 캐시 없이 DB에서 조립한다
+        // 재구성하는 동안 팔로우가 계속 바뀌거나 새 글이 계속 들어온다 — 이번 요청은 캐시 없이 DB에서 조립한다
         throw new CacheUnavailableException("피드 재구성 중 무효화 반복", null);
     }
 
-    /** @return 재구성 중 팔로우 관계가 바뀌어 결과를 버렸으면 false */
+    /** @return 재구성 중 팔로우 관계가 바뀌었거나 새 글의 push를 건너뛰어 결과를 버렸으면 false */
     private boolean tryRebuild(long userId, List<Long> celebrityIds) {
-        String token = feedCachePort.token(userId); // 반드시 팔로잉을 읽기 전에
+        String token = feedCachePort.beginRebuild(userId); // 반드시 팔로잉과 글을 읽기 전에
         Set<Long> celebrities = Set.copyOf(celebrityIds);
         List<Long> authorIds = getFollowingIdsUseCase.followingIds(userId).stream()
                 .filter(id -> !celebrities.contains(id))

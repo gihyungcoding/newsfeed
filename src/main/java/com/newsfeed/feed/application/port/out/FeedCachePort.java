@@ -17,13 +17,16 @@ public interface FeedCachePort {
     /** 피드 캐시 키 자체가 있는지. 비어 보이는 것과 캐시가 없는 것(콜드 상태)을 구분하기 위해 쓴다. */
     boolean exists(long userId);
 
-    /** 재구성을 시작하기 전에(팔로잉 목록을 읽기 전에) 읽어 두는 무효화 토큰. */
-    String token(long userId);
+    /**
+     * 재구성을 시작한다 — 팔로잉 목록과 글을 DB에서 읽기 전에 부른다. 토큰을 돌려주고, 없으면 만들어 둔다.
+     * 토큰이 있어야 그 사이의 무효화(팔로우 변경)와 건너뛴 push(새 글의 팬아웃)가 토큰을 바꿔 알릴 수 있다.
+     */
+    String beginRebuild(long userId);
 
     /**
      * 피드 캐시가 없을 때만 entries로 채운다. 그 사이 다른 요청이 채웠다면 덮어쓰지 않는다.
      *
-     * @return token을 읽은 뒤 무효화가 일어났으면 false — entries는 바뀌기 전 팔로우 관계로 만든 것이라 버렸다
+     * @return token을 받은 뒤 무효화나 건너뛴 push가 있었으면 false — entries는 그 변화를 모르고 만든 것이라 버렸다
      */
     boolean fillIfAbsent(long userId, String token, List<PushedPost> entries);
 
