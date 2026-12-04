@@ -126,6 +126,7 @@ curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'    # likeCount=1, replyCount=
 | GET | `/api/users/{id}` | 사용자 조회 (+ 팔로워/팔로잉 수) |
 | POST / DELETE | `/api/users/{id}/follow` | 팔로우 / 언팔로우 |
 | POST | `/api/posts` | 포스트 발행 (`Idempotency-Key` 선택 — 재시도 안전) |
+| DELETE | `/api/posts/{id}` | 포스트 삭제 (작성자만, 멱등) |
 | GET | `/api/users/{id}/posts` | 작성자별 포스트 목록 (커서) |
 | POST / DELETE | `/api/posts/{id}/like` | 좋아요 / 취소 (멱등) |
 | POST / GET | `/api/posts/{id}/replies` | 답글 작성(`Idempotency-Key` 선택) / 목록 (커서) |
@@ -139,7 +140,7 @@ curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'    # likeCount=1, replyCount=
 ./gradlew test      # Docker 필요 (Testcontainers가 MySQL·Redis·Kafka를 띄움)
 ```
 
-**128개 테스트, 모두 통과.**
+**135개 테스트, 모두 통과.**
 
 | 종류 | 대상 |
 |------|------|
@@ -172,6 +173,7 @@ curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'    # likeCount=1, replyCount=
 | [06](docs/case-studies/06-create-retry-idempotency-key.md) | 응답을 못 받은 클라이언트가 재시도하면 같은 글이 두 번 올라감 | 케이스 05 리뷰 → 재현 테스트 | 메시지 중복과 요청 중복의 구분, 멱등키를 리소스와 같은 트랜잭션에 먼저 INSERT해 동시 요청을 PK 잠금으로 직렬화, REPEATABLE READ 스냅샷과 FOR SHARE 잠금 읽기 |
 | [07](docs/case-studies/07-redis-outage-total-failure.md) | 캐시(Redis)가 멈추면 서비스 전체가 멈춤 | 장애 주입 | 60초 기본 타임아웃과 첫 관문(처리율 제한)·헬스 체크의 숨은 의존, 기능별 장애 시 동작(fail-open·DB 대체·bulkhead), 서킷 브레이커, 갱신을 놓친 캐시는 복구 후 삭제, 메시지 결함과 인프라 장애의 재시도 정책 분리 |
 | [08](docs/case-studies/08-failure-detection-observability.md) | 장애를 고쳤지만 장애가 났다는 것을 알 방법이 없음 | 케이스 05·07 리뷰 → 장애 주입으로 탐지 시간 측정 | 장애 유형별 가장 이른 신호 선택(건수 대신 가장 오래된 미발행 이벤트 나이), 증상에만 경보, 진동하는 서킷 상태와 `for` 조건의 결함, 탐지 24초(Redis)·40초(Kafka) |
+| [09](docs/case-studies/09-post-deletion-spread-copies.md) | 이미 수천 곳에 복사된 글을 지우는 문제 | 설계 검토 → 명세 테스트 | 역팬아웃 대신 읽을 때 거르기, look-aside 채우기와 경쟁하지 않는 삭제 표시(tombstone), 페이지 중간 삭제와 커서 |
 
 ## 개발 중 실제로 겪고 해결한 문제들
 

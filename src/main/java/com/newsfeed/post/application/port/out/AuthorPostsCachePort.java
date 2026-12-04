@@ -23,6 +23,9 @@ public interface AuthorPostsCachePort {
     /** 최근 항목(postId, 작성시각) 최대 limit개. 캐시가 없으면(콜드 스타트) 빈 목록 — 호출자가 DB로 fallback한다. */
     List<Entry> recentEntries(long authorId, int limit);
 
+    /** 삭제된 글을 뺀다. celebrity pull의 원천이라 남겨 두면 매 조회마다 본문 조회까지 가서야 걸러진다. */
+    void remove(long authorId, long postId);
+
     record Entry(long postId, long createdAtEpochMillis) {
     }
 }

@@ -7,6 +7,7 @@ import com.newsfeed.post.domain.PostCounts;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -57,7 +58,17 @@ class PostPersistenceAdapter implements PostRepositoryPort {
 
     @Override
     public List<Post> findAllByIds(List<Long> postIds) {
-        return postJpaRepository.findAllById(postIds).stream().map(PostJpaEntity::toDomain).toList();
+        return postJpaRepository.findLiveByIds(postIds).stream().map(PostJpaEntity::toDomain).toList();
+    }
+
+    @Override
+    public Optional<Long> findAuthorId(long postId) {
+        return postJpaRepository.findAuthorId(postId);
+    }
+
+    @Override
+    public boolean markDeleted(long postId, Instant at) {
+        return postJpaRepository.markDeleted(postId, at) == 1;
     }
 
     @Override

@@ -35,6 +35,10 @@ public class PostJpaEntity {
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
+    // 삭제 표시(soft delete). 조회 쿼리는 모두 deletedAt is null을 건다. 표시는 markDeleted 쿼리로만 바꾼다
+    @Column(name = "deleted_at")
+    private Instant deletedAt;
+
     protected PostJpaEntity() {
     }
 

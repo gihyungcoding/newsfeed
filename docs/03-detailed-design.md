@@ -55,7 +55,7 @@
 | **시간순 인덱스** | 뉴스피드 | `feed:{userId}` | Sorted Set (member=postId, score=작성시각 epoch millis) | 팬아웃 워커가 키가 있는 피드에만 push. 없으면 조회 시 celebrity를 뺀 팔로잉의 최근 글로 재구성. 상한 500개, TTL 30일 (비활성 유저 자연 소멸) |
 | | 작성자별 최근 포스트 | `author-posts:{authorId}` | Sorted Set (member=postId, score=작성시각) | celebrity pull 경로가 매번 DB를 치지 않도록 발행 시 키가 있으면 추가, 없으면 조회 시 재구성. 상한 100개, TTL 1시간 |
 | | 포스트별 최근 답글 | `post-replies:{postId}` | Sorted Set (member=replyId, score=작성시각) | 답글 작성 시 키가 있으면 추가, 없으면 첫 페이지 조회 시 재구성. 상한 100개, TTL 1시간 |
-| **불변 엔티티** | 포스트 본문 | `post:{postId}` | Hash `{authorId, content, createdAt}` | look-aside, TTL 1시간. 횟수는 담지 않는다 (`cnt:post`가 담당) |
+| **불변 엔티티** | 포스트 본문 | `post:{postId}` | Hash `{authorId, content, createdAt}` | look-aside, TTL 1시간. 횟수는 담지 않는다 (`cnt:post`가 담당). 삭제 시 키를 지우지 않고 `deleted` 필드를 남긴다 ([케이스 09](case-studies/09-post-deletion-spread-copies.md)) |
 | | 작성자 프로필 | `user:{userId}` | Hash `{username, displayName, createdAt}` | look-aside, TTL 1시간. 프로필 수정 API가 없어 사실상 불변 |
 | **멤버십** | 팔로잉 중 celebrity | `celebrity-followees:{userId}` | String `"{threshold}:{id},{id}"` | follows ⋈ users 조인 결과를 look-aside, TTL 1분. 내 팔로우 변경 시 즉시 삭제, 남의 팔로워 수 변화는 TTL로 수렴(새 celebrity 글이 최대 1분 지연). 빈 결과가 흔해 Set이 아닌 문자열 ([케이스 04](case-studies/04-celebrity-followees-per-request-join.md)) |
 | | 팔로어 | (캐시 안 함 — DB 배치 조회) | — | 팬아웃 워커는 이벤트당 1회, 페이지 단위로 DB에서 직접 읽는다. 반복 조회가 아니라 캐시 실익이 낮음 |
@@ -133,6 +133,7 @@ GET /api/feed?cursor={nextCursor}&size=20
 - **캐시 저장 포맷 변경과 키 버전**: 멤버 인코딩을 바꾸면서 시간순 인덱스 키를 `v2`로 올렸다(`feed:v2:{id}` 등). 같은 키에 옛 포맷과 새 포맷이 섞이면 같은 글이 두 번 들어가기 때문이다. 옛 키는 TTL로 자연 소멸하고, 새 키는 콜드 스타트 재구성(§3.2)이 채우므로 별도의 마이그레이션 작업이 필요 없다.
 - **celebrity 깊은 페이지네이션 미지원**: celebrity pull은 `author-posts` 캐시(최근 100개)에서 가져오므로, 커서가 그보다 오래된 시점을 가리키면 celebrity 포스트는 병합 대상에서 빠진다. 일반 팔로잉의 push분은 `feed:{userId}`(최근 500개) 범위 안에서만 페이지네이션된다.
 - **`nextCursor` 휴리스틱**: 결과가 정확히 `size`개면 다음 페이지가 있다고 가정한다. 마지막 페이지가 정확히 `size`개로 끝나면 다음 호출이 빈 목록을 반환하며 자연 종료된다.
+- **글 삭제는 팔로워 피드를 소급 정리하지 않는다**: 남은 postId는 본문 조회에서 걸러지므로 보이지 않는다. 대신 페이지가 짧아질 수 있다 ([케이스 09](case-studies/09-post-deletion-spread-copies.md)).
 - **언팔로우는 피드 캐시를 소급 정리하지 않는다**: 이미 push된 postId는 TTL/상한(500개)으로 자연 소멸할 때까지 남는다.
 - **조회 경로의 왕복 수**: 처음에는 postId마다 개별 Redis 호출이었고, 측정해 보니 피드 1회당 Redis 명령 129개·SQL 21개였다. 참조로 먼저 자른 뒤 확정된 글만 종류별 파이프라인으로 조회하도록 바꿔 왕복 약 10회·SQL 2회가 되었다 ([케이스 03](case-studies/03-feed-read-path-round-trips.md)). 파이프라인은 전용 커넥션이 필요하므로 Lettuce 커넥션 풀을 함께 둔다. 이후 celebrity 판정 조인을 캐싱해 정상 상태의 SQL은 좋아요 여부 1회다 ([케이스 04](case-studies/04-celebrity-followees-per-request-join.md)).
 

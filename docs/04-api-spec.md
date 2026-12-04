@@ -82,6 +82,17 @@ Content-Type: application/json
 
 - 유효성: content 1~500자
 
+### 포스트 삭제
+
+```
+DELETE /api/posts/{postId}
+X-USER-ID: 1
+```
+
+- 응답 `204 No Content` (멱등 — 이미 삭제한 글에 다시 요청해도 204)
+- `403 NOT_POST_AUTHOR`: 작성자가 아님, `404 POST_NOT_FOUND`: 없는 글
+- 삭제된 글은 피드·목록에서 빠지고 좋아요·답글 작성은 404. 피드 페이지 중간의 글이 삭제되면 `items`가 `size`보다 짧을 수 있으므로, 끝은 `nextCursor`가 `null`인지로 판단한다
+
 ### 특정 사용자의 포스트 목록
 
 ```
