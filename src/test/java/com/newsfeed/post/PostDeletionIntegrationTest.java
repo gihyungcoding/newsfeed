@@ -49,10 +49,13 @@ class PostDeletionIntegrationTest {
         long postId = createPost(mockMvc, author, "곧 지울 글");
         awaitFeedContains(follower, postId); // 팔로워 피드 캐시와 본문 캐시에 퍼진 상태
 
+        assertThat(authorPosts(author)).contains("\"id\":" + postId + ",");
+
         deletePost(author, postId).andExpect(status().isNoContent());
 
         assertThat(feed(follower)).doesNotContain(idOf(postId));
-        assertThat(authorPosts(author)).doesNotContain(idOf(postId));
+        // 작성자 목록 응답의 글 식별자는 피드와 달리 "id"다
+        assertThat(authorPosts(author)).doesNotContain("\"id\":" + postId + ",");
     }
 
     @Test
