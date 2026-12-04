@@ -77,7 +77,7 @@ class GetFeedServiceTest {
     void setUp() {
         // 기본값: 피드 캐시가 이미 있는 상태. 콜드 스타트 테스트만 개별적으로 덮어쓴다.
         lenient().when(feedCachePort.exists(anyLong())).thenReturn(true);
-        lenient().when(feedCachePort.token(anyLong())).thenReturn("t");
+        lenient().when(feedCachePort.beginRebuild(anyLong())).thenReturn("t");
         lenient().when(feedCachePort.fillIfAbsent(anyLong(), anyString(), anyList())).thenReturn(true);
         lenient().when(getLikedPostIdsUseCase.likedPostIds(anyList(), anyLong())).thenReturn(Set.of());
         lenient().when(getPostsByIdsUseCase.list(anyList())).thenAnswer(inv -> ((List<Long>) inv.getArgument(0))
@@ -265,7 +265,7 @@ class GetFeedServiceTest {
     @Test
     void 재구성_중_팔로우가_바뀌면_새_토큰으로_팔로잉을_다시_읽어_재구성한다() {
         given(feedCachePort.exists(1L)).willReturn(false);
-        given(feedCachePort.token(1L)).willReturn("old", "new");
+        given(feedCachePort.beginRebuild(1L)).willReturn("old", "new");
         given(getFollowingIdsUseCase.followingIds(1L)).willReturn(List.of(2L), List.of(2L, 3L));
         given(getRecentPostRefsByAuthorsUseCase.recentByAuthors(anyList(), anyInt())).willReturn(List.of());
         given(feedCachePort.fillIfAbsent(1L, "old", List.of())).willReturn(false);

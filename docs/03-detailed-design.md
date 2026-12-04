@@ -46,7 +46,7 @@
 1. **추가는 키가 있을 때만.** TTL로 만료된 뒤의 쓰기가 키를 새로 만들면 원소 1개짜리 목록이 생기고, 읽는 쪽은 나머지 원소를 잃는다 (예: 좋아요 캐시 만료 후 다른 사용자가 좋아요 → 기존 좋아요가 `likedByMe=false`로 보임). 카운터의 "키가 있을 때만 증분"과 같은 원칙이다.
 2. **채우기는 키가 없을 때만, 요청 크기가 아니라 캐시 용량만큼.** 1건짜리 요청으로 1건만 채우면, 뒤따르는 20건짜리 요청이 그 1건을 완전한 목록으로 믿는다.
 
-존재 확인과 쓰기 사이에 만료가 끼어들 수 있으므로 둘은 Lua 스크립트로 원자화한다 (`common.cache.CollectionCacheScripts`). 남는 경쟁은 하나다 — 재구성이 DB를 읽은 직후·캐시를 채우기 직전에 새 글이 커밋되면, 그 글의 push는 키가 없어 건너뛰고 재구성 결과에도 빠진다. 이 누락은 캐시 TTL이 끝날 때까지 지속되며, 확률(재구성 수 ms 창 안의 커밋)과 영향(최신 글 1건이 늦게 보임)을 고려해 감수한다.
+존재 확인과 쓰기 사이에 만료가 끼어들 수 있으므로 둘은 Lua 스크립트로 원자화한다 (`common.cache.CollectionCacheScripts`). 남는 경쟁은 하나다 — 재구성이 DB를 읽은 직후·캐시를 채우기 직전에 새 글이 커밋되면, 그 글의 push는 키가 없어 건너뛰고 재구성 결과에도 빠진다. 뉴스피드는 이 경쟁을 토큰으로 막는다. 재구성은 DB를 읽기 전에 `feed-token:{userId}`를 만들어 두고, 팬아웃은 피드가 없고 토큰만 있는 팔로워의 토큰을 바꿔 그 재구성을 다시 하게 한다 ([케이스 11](case-studies/11-rebuild-vs-new-post-race.md)). `author-posts`·`post-replies`(TTL 1시간)는 아직 이 창을 감수한다.
 
 부수 효과로 팬아웃 쓰기가 **최근에 피드를 본 사용자에게만** 일어난다. 피드 TTL(30일)이 사실상 "활성 사용자 집합"이 되어, 장기 미접속자 몫의 팬아웃 쓰기와 Redis 메모리가 사라진다.
 
@@ -134,7 +134,7 @@ GET /api/feed?cursor={nextCursor}&size=20
 - **celebrity 깊은 페이지네이션 미지원**: celebrity pull은 `author-posts` 캐시(최근 100개)에서 가져오므로, 커서가 그보다 오래된 시점을 가리키면 celebrity 포스트는 병합 대상에서 빠진다. 일반 팔로잉의 push분은 `feed:{userId}`(최근 500개) 범위 안에서만 페이지네이션된다.
 - **`nextCursor` 휴리스틱**: 결과가 정확히 `size`개면 다음 페이지가 있다고 가정한다. 마지막 페이지가 정확히 `size`개로 끝나면 다음 호출이 빈 목록을 반환하며 자연 종료된다.
 - **글 삭제는 팔로워 피드를 소급 정리하지 않는다**: 남은 postId는 본문 조회에서 걸러지므로 보이지 않는다. 대신 페이지가 짧아질 수 있다 ([케이스 09](case-studies/09-post-deletion-spread-copies.md)).
-- **팔로우·언팔로우는 내 피드 캐시를 무효화한다**: `follow-changed` 이벤트(outbox → Kafka)로 지우고 다음 조회가 재구성한다. 무효화 전에 시작한 재구성은 토큰(`feed-token:{userId}`) 비교로 채우지 못한다 ([케이스 10](case-studies/10-follow-change-existing-feed.md)).
+- **팔로우·언팔로우는 내 피드 캐시를 무효화한다**: `follow-changed` 이벤트(outbox → Kafka)로 지우고 다음 조회가 재구성한다. 무효화 전에 시작한 재구성은 토큰(`feed-token:{userId}`) 비교로 채우지 못한다 ([케이스 10](case-studies/10-follow-change-existing-feed.md)). 같은 토큰이 재구성 중에 건너뛴 새 글의 push도 알린다 ([케이스 11](case-studies/11-rebuild-vs-new-post-race.md)).
 - **조회 경로의 왕복 수**: 처음에는 postId마다 개별 Redis 호출이었고, 측정해 보니 피드 1회당 Redis 명령 129개·SQL 21개였다. 참조로 먼저 자른 뒤 확정된 글만 종류별 파이프라인으로 조회하도록 바꿔 왕복 약 10회·SQL 2회가 되었다 ([케이스 03](case-studies/03-feed-read-path-round-trips.md)). 파이프라인은 전용 커넥션이 필요하므로 Lettuce 커넥션 풀을 함께 둔다. 이후 celebrity 판정 조인을 캐싱해 정상 상태의 SQL은 좋아요 여부 1회다 ([케이스 04](case-studies/04-celebrity-followees-per-request-join.md)).
 
 ## 3.5 좋아요·답글 쓰기 경로 (engagement 컨텍스트)

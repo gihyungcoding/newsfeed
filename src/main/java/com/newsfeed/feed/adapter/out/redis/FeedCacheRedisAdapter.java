@@ -39,7 +39,10 @@ class FeedCacheRedisAdapter implements FeedCachePort {
     private static final Comparator<PushedPost> NEWEST_FIRST =
             Comparator.comparingLong(PushedPost::createdAtEpochMillis).thenComparingLong(PushedPost::postId).reversed();
 
-    /** 토큰은 진행 중인 재구성(수 초)보다 오래 살기만 하면 된다. 없으면 빈 토큰으로 본다. */
+    /**
+     * 토큰은 진행 중인 재구성(수 초)보다 오래 살기만 하면 된다. 재구성 도중에 만료되면 채우기가 실패하고
+     * 다시 시도할 뿐이다. 재구성한 사용자마다 1시간 동안 키 하나가 남는다.
+     */
     private static final Duration TOKEN_TTL = Duration.ofHours(1);
 
     /** KEYS: 피드, 토큰 / ARGV: 새 토큰, TTL(ms). 매번 새 난수라, 만료 뒤 같은 값이 다시 나오는 일이 없다. */
@@ -47,6 +50,14 @@ class FeedCacheRedisAdapter implements FeedCachePort {
             redis.call('SET', KEYS[2], ARGV[1], 'PX', ARGV[2])
             return redis.call('DEL', KEYS[1])
             """, Long.class);
+
+    /** KEYS: 토큰 / ARGV: 새 토큰, TTL(ms). 있으면 그대로, 없으면 만들어서 돌려준다. */
+    private static final RedisScript<String> BEGIN_REBUILD = RedisScript.of("""
+            local token = redis.call('GET', KEYS[1])
+            if token then return token end
+            redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2])
+            return ARGV[1]
+            """, String.class);
 
     private final StringRedisTemplate redisTemplate;
     private final RedisGuard guard;
@@ -96,11 +107,9 @@ class FeedCacheRedisAdapter implements FeedCachePort {
     }
 
     @Override
-    public String token(long userId) {
-        return guard.require(() -> {
-            String token = redisTemplate.opsForValue().get(RedisKeys.feedToken(userId));
-            return token == null ? "" : token;
-        });
+    public String beginRebuild(long userId) {
+        return guard.require(() -> redisTemplate.execute(BEGIN_REBUILD, List.of(RedisKeys.feedToken(userId)),
+                UUID.randomUUID().toString(), String.valueOf(TOKEN_TTL.toMillis())));
     }
 
     @Override
