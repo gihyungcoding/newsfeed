@@ -6,8 +6,6 @@ import com.newsfeed.engagement.application.port.out.EngagementEventPublisherPort
 import com.newsfeed.engagement.application.port.out.ReplyRepositoryPort;
 import com.newsfeed.engagement.domain.Reply;
 import com.newsfeed.engagement.domain.event.ReplyCreatedEvent;
-import com.newsfeed.post.application.port.in.GetPostsByIdsUseCase;
-import com.newsfeed.post.application.port.in.GetPostsByIdsUseCase.PostView;
 import com.newsfeed.post.application.port.in.UpdatePostCountsUseCase;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -15,8 +13,6 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
-import java.time.Instant;
-import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -30,8 +26,6 @@ class CreateReplyServiceTest {
     @Mock
     ReplyRepositoryPort replyRepository;
     @Mock
-    GetPostsByIdsUseCase getPostsByIdsUseCase;
-    @Mock
     UpdatePostCountsUseCase updatePostCountsUseCase;
     @Mock
     EngagementEventPublisherPort eventPublisher;
@@ -41,8 +35,7 @@ class CreateReplyServiceTest {
 
     @Test
     void 답글을_저장하고_횟수를_올리고_이벤트를_발행한다() {
-        given(getPostsByIdsUseCase.list(List.of(100L)))
-                .willReturn(List.of(new PostView(100L, 1L, "c", 0, 0, Instant.now())));
+        given(updatePostCountsUseCase.lockLivePost(100L)).willReturn(true);
         given(replyRepository.save(org.mockito.ArgumentMatchers.any(Reply.class)))
                 .willAnswer(inv -> {
                     Reply r = inv.getArgument(0);
@@ -58,7 +51,7 @@ class CreateReplyServiceTest {
 
     @Test
     void 존재하지_않는_포스트에_답글을_달면_404다() {
-        given(getPostsByIdsUseCase.list(List.of(100L))).willReturn(List.of());
+        given(updatePostCountsUseCase.lockLivePost(100L)).willReturn(false);
 
         assertThatThrownBy(() -> service.create(new CreateReplyUseCase.Command(100L, 2L, "x")))
                 .isInstanceOfSatisfying(ApiException.class,

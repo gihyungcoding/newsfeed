@@ -18,6 +18,12 @@ public interface UserRepositoryPort {
 
     boolean existsById(long userId);
 
+    /**
+     * 두 사용자 행을 id 오름차순으로 배타 잠금(SELECT ... FOR UPDATE)하고, 존재하는 id를 돌려준다.
+     * 팔로우 관계를 바꾸는 트랜잭션은 다른 어떤 쓰기보다 먼저 이것을 부른다 (docs/case-studies/15).
+     */
+    List<Long> lockInIdOrder(long userIdA, long userIdB);
+
     boolean existsByUsername(String username);
 
     Optional<FollowCounts> findCounts(long userId);

@@ -39,6 +39,11 @@ class UserPersistenceAdapter implements UserRepositoryPort {
     }
 
     @Override
+    public List<Long> lockInIdOrder(long userIdA, long userIdB) {
+        return userJpaRepository.lockInIdOrder(List.of(userIdA, userIdB));
+    }
+
+    @Override
     public boolean existsByUsername(String username) {
         return userJpaRepository.existsByUsername(username);
     }

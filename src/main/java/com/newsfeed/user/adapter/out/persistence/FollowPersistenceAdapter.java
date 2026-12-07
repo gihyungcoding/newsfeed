@@ -29,7 +29,7 @@ class FollowPersistenceAdapter implements FollowRepositoryPort {
 
     @Override
     public boolean delete(long followerId, long followeeId) {
-        return followJpaRepository.deleteById_FollowerIdAndId_FolloweeId(followerId, followeeId) > 0;
+        return followJpaRepository.deleteFollow(followerId, followeeId) > 0;
     }
 
     @Override

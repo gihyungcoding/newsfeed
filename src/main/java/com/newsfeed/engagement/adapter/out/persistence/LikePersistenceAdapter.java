@@ -37,6 +37,6 @@ class LikePersistenceAdapter implements LikeRepositoryPort {
 
     @Override
     public boolean delete(long postId, long userId) {
-        return likeJpaRepository.deleteById_PostIdAndId_UserId(postId, userId) > 0;
+        return likeJpaRepository.deleteLike(postId, userId) > 0;
     }
 }
