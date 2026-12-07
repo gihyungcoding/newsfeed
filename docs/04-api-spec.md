@@ -204,3 +204,18 @@ X-USER-ID: 2
 - 파티션 키: `followerId`, 발행: Transactional Outbox 릴레이(at-least-once)
 - 컨슈머: feed 컨텍스트 — `followerId`의 피드 캐시 무효화(순서·중복과 무관)
 - 처리 실패: 백오프 재시도 후 `follow-changed.DLT`
+
+### DLT 재처리 (관리 포트, 내부망 전용)
+
+원인을 고친 뒤 DLT의 메시지를 원래 토픽으로 되돌린다 ([케이스 13](case-studies/13-dead-letter-replay.md)). 앱 포트에는 없다.
+
+```
+GET  :8091/actuator/deadletters
+POST :8091/actuator/deadletters/{topic}   {"max": 100}
+```
+
+- `GET`: 재처리할 수 있는 토픽마다 남은 수(`count`)와 가장 오래된 10개(`oldest`: 파티션·오프셋·키·본문·재처리 횟수·원인 예외)
+- `POST`: 최대 `max`개를 원래 토픽으로 보낸다. 응답 `{"topic", "replayed", "parked", "remaining"}`
+  - 허용 토픽: `post-created`, `follow-changed`. 그 밖의 토픽이나 `max <= 0`이면 400
+  - 실행을 시작한 시점에 쌓여 있던 메시지만 처리한다. 다시 실패해 돌아온 메시지는 다음 실행에서 처리한다
+  - 재처리할 때마다 `dlt-replay-count` 헤더가 1씩 오른다. 3회(`newsfeed.dead-letter.max-replays`)에 닿은 메시지는 보내지 않고 보류(`parked`)한다
