@@ -141,7 +141,7 @@ curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'    # likeCount=1, replyCount=
 ./gradlew test      # Docker 필요 (Testcontainers가 MySQL·Redis·Kafka를 띄움)
 ```
 
-**148개 테스트, 모두 통과.**
+**150개 테스트, 모두 통과.**
 
 | 종류 | 대상 |
 |------|------|
@@ -159,6 +159,8 @@ curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'    # likeCount=1, replyCount=
 - `fault-injection/detect.sh` — 배경 트래픽을 흘리며 Redis·Kafka 장애를 주입하고, Prometheus 경보가 울리기까지(탐지 시간)와 복구 후 해제까지를 측정 ([케이스 08](docs/case-studies/08-failure-detection-observability.md))
 - `fault-injection/redis-down.sh` — Redis를 멈추거나(`stop`) 동결(`pause`)한 채 주요 API의 응답과 복구 후 반영 여부 확인 ([케이스 07](docs/case-studies/07-redis-outage-total-failure.md))
 - `GET/POST :8091/actuator/deadletters` — DLT에 쌓인 메시지 확인과 원래 토픽으로 재처리(토픽 허용 목록, 실행 시작 시점까지만, 3회 넘으면 보류) ([케이스 13](docs/case-studies/13-dead-letter-replay.md))
+- `perf/redis-blip.sh` — 조회 부하 중 Redis를 잠깐(기본 0.5초) 또는 길게 멈추고 실패 수·서킷 열림 시간을 측정 ([케이스 14](docs/case-studies/14-circuit-breaker-false-open.md))
+- `perf/rebuild-load.sh` — 피드 캐시가 비었거나(cold) 글·팔로우 변경이 섞일 때(churn)의 처리량·지연·재구성 수·커넥션 풀 대기 ([케이스 14](docs/case-studies/14-circuit-breaker-false-open.md))
 - `fault-injection/kafka-down.sh` — 브로커를 내린 채 글을 쓰고 복구 후 팔로워 피드 도착 여부 확인, 앱 강제 종료 옵션 ([케이스 05](docs/case-studies/05-post-created-event-loss.md))
 
 ## 케이스 스터디
@@ -180,6 +182,7 @@ curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'    # likeCount=1, replyCount=
 | [11](docs/case-studies/11-rebuild-vs-new-post-race.md) | 피드를 재구성하는 사이에 올라온 글이 빠짐 | 케이스 10에서 감수한 한계 → 재현 테스트 | "없으면 재구성이 채운다"는 전제의 시점 분석, 케이스 10의 토큰을 재구성 표시로 확장(비활성 팔로워에게는 키를 만들지 않음), 팬아웃 스크립트 비용 측정 |
 | [12](docs/case-studies/12-author-posts-replies-rebuild-race.md) | celebrity 글과 답글 캐시에도 남아 있던 재구성 경쟁 | 케이스 11에서 범위 밖으로 둔 한계 → 재현 테스트 | 커밋 직후 동기 갱신이라 피드보다 창이 열리기 쉬움, 캐시별 복사 대신 공통 완전성 규칙으로 올림, 재시도 여부를 캐시 성격에 따라 다르게 |
 | [13](docs/case-studies/13-dead-letter-replay.md) | DLT에 쌓인 메시지를 되돌릴 방법이 없음 | 케이스 05·08의 남은 과제 → 재현 테스트 | 재처리 안전성은 컨슈머 성질(순서 무관·멱등)로 판단해 토픽 허용 목록, 시작 시점 끝 오프셋으로 재실패 반복 차단, 헤더로 재처리 횟수를 이어 한도 후 보류 |
+| [14](docs/case-studies/14-circuit-breaker-false-open.md) | Redis가 0.5초 멈췄는데 5초간 503이 쏟아짐 | 재구성 부하 측정의 기준선 이상 → 장애 주입 재현 | 건수 기준 창은 트래픽이 늘면 짧아짐, 시간 기준 창으로 순간 정지와 장애를 구분(감지 0.4→2.2초의 대가를 측정), 보호 장치의 "켜지지 말아야 할 때" 시험 — 순간 정지 시 실패 5,871 → 3건 |
 
 ## 개발 중 실제로 겪고 해결한 문제들
 
@@ -194,6 +197,7 @@ curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'    # likeCount=1, replyCount=
 
 ## 알려진 한계와 다음 단계
 
+- **같은 사용자 쌍의 동시 팔로우·언팔로우에서 500**: 데드락과 낙관적 락 예외가 부하 측정에서 드러났습니다(약 6,000건 중 7건) → [케이스 14](docs/case-studies/14-circuit-breaker-false-open.md) §7
 - **관리 포트에 인증 없음**: 지표와 DLT 재처리(쓰기 작업)가 내부망 전용 포트로만 보호됩니다. 분산 트레이싱·알림 라우팅(Alertmanager)도 아직 없습니다 → [케이스 13](docs/case-studies/13-dead-letter-replay.md) §6, [케이스 08](docs/case-studies/08-failure-detection-observability.md) §5
 - celebrity 포스트의 **깊은 페이지네이션 미지원** (`author-posts` 캐시는 최근 100개) → [docs/03-detailed-design.md §3.4](docs/03-detailed-design.md)
 - 인증은 헤더 신뢰 방식, 처리율 제한은 고정 윈도 — 각각 JWT / 토큰 버킷으로 교체 지점이 한 곳에 격리되어 있음
