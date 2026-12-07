@@ -1,0 +1,19 @@
+{
+  "label": "relay-after-2",
+  "mode": "churn",
+  "post_rate": 50,
+  "follow_rate": 100,
+  "feed_reads": 7812,
+  "feed_rps": 259.7,
+  "feed_latency_ms": {
+    "p(50)": 54.1,
+    "p(95)": 181.1,
+    "p(99)": 340.7,
+    "max": 985.4
+  },
+  "feed_non_200_rate": 0,
+  "rebuild_queries": 1742,
+  "db_fallback": 0,
+  "rejected_503": 0,
+  "hikari_pending_max": 54
+}
