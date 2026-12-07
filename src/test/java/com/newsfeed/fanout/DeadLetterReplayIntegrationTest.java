@@ -9,6 +9,7 @@ import com.newsfeed.fanout.application.port.in.ProcessPostCreatedUseCase;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.common.header.Header;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -74,6 +75,9 @@ class DeadLetterReplayIntegrationTest {
         long lost = createPost(mockMvc, author, "DLT로 갈 글");
         awaitInDeadLetter(lost);
         assertThat(inFeed(follower, lost)).isFalse();
+        // 재처리 전에 무엇이 왜 쌓였는지 볼 수 있다
+        String pending = management().get().uri("/actuator/deadletters").retrieve().body(String.class);
+        assertThat(pending).contains("\\\"postId\\\":" + lost + ",").contains("팬아웃 장애 (fault injection)");
 
         reset(processPostCreatedUseCase); // 원인을 고쳤다
         String result = management().post().uri("/actuator/deadletters/{topic}", Topics.POST_CREATED)
@@ -109,6 +113,42 @@ class DeadLetterReplayIntegrationTest {
                 }
             }
         }
+    }
+
+    @Test
+    void 곧바로_다시_실패하는_메시지도_한_번의_실행에서는_한_번만_보내고_횟수를_남긴다() throws Exception {
+        // 역직렬화 실패는 재시도 없이 바로 DLT로 간다 — 재처리하자마자 DLT 끝에 다시 쌓인다
+        drainOtherDeadLetters();
+        String malformed = "not-json-" + System.nanoTime();
+        kafkaTemplate.send(FanoutConsumerErrorConfig.POST_CREATED_DLT, 0, "1", malformed).get();
+
+        String result = management().post().uri("/actuator/deadletters/{topic}", Topics.POST_CREATED)
+                .contentType(MediaType.APPLICATION_JSON).body("{\"max\":100}")
+                .retrieve().body(String.class);
+
+        // 실행을 시작한 뒤 돌아온 것은 이번 실행이 다시 집지 않는다 — 집으면 한도까지 돌다가 보류된다
+        assertThat(result).contains("\"replayed\":1,").contains("\"parked\":0,");
+        // 다시 DLT로 돌아온 메시지에 재처리 횟수가 남는다 (오류 처리기가 원본 헤더를 옮긴다)
+        try (Consumer<String, String> consumer = consumerFactory.createConsumer("replay-count-verifier", "replay-count")) {
+            consumer.subscribe(List.of(FanoutConsumerErrorConfig.POST_CREATED_DLT));
+            Instant deadline = Instant.now().plus(Duration.ofSeconds(20));
+            while (Instant.now().isBefore(deadline)) {
+                for (ConsumerRecord<String, String> record : consumer.poll(Duration.ofMillis(500))) {
+                    Header count = record.headers().lastHeader("dlt-replay-count");
+                    if (malformed.equals(record.value()) && count != null) {
+                        assertThat(new String(count.value(), StandardCharsets.UTF_8)).isEqualTo("1");
+                        return;
+                    }
+                }
+            }
+        }
+        throw new AssertionError("재처리한 메시지가 횟수 헤더와 함께 DLT로 돌아오지 않았습니다");
+    }
+
+    /** 앞선 테스트가 남긴 DLT 메시지를 먼저 처리해, 이 테스트의 결과 수에 섞이지 않게 한다. */
+    private void drainOtherDeadLetters() {
+        management().post().uri("/actuator/deadletters/{topic}", Topics.POST_CREATED)
+                .contentType(MediaType.APPLICATION_JSON).body("{\"max\":1000}").retrieve().toBodilessEntity();
     }
 
     @Test

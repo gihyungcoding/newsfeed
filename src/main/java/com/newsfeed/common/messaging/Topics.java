@@ -15,4 +15,9 @@ public final class Topics {
 
     /** 팔로우 관계가 바뀜 — 키는 followerId. */
     public static final String FOLLOW_CHANGED = "follow-changed";
+
+    /** 재시도로도 처리하지 못한 메시지가 가는 토픽. 원본과 파티션 수가 같다. */
+    public static String deadLetterOf(String topic) {
+        return topic + ".DLT";
+    }
 }
