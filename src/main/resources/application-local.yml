@@ -1,0 +1,7 @@
+# 로컬 실행 전용 (--spring.profiles.active=local). 운영 배포에서 이 프로필을 켜지 않는다.
+newsfeed:
+  management:
+    auth:
+      # 관리 포트 개발용 계정 — 스크립트(perf/, fault-injection/)와 로컬 Prometheus 설정이 이 값을 쓴다
+      monitor-password: "{noop}local-monitor"
+      operator-password: "{noop}local-operator"

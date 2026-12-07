@@ -17,6 +17,7 @@ VUS=${5:-20}
 DURATION=${6:-30s}
 BASE_URL=${BASE_URL:-http://localhost:8082}
 MGMT_URL=${MGMT_URL:-http://localhost:8091}
+MGMT_AUTH=${MGMT_AUTH:-monitor:local-monitor}   # 관리 포트 지표 계정 (local 프로필 값, docs/case-studies/17)
 POST_RATE=${POST_RATE:-0}
 FOLLOW_RATE=${FOLLOW_RATE:-0}
 OUT_DIR="$(cd "$(dirname "$0")" && pwd)/results"
@@ -24,7 +25,7 @@ MYSQL_ROOT=(docker exec newsfeed-mysql mysql -uroot -proot -N)
 mkdir -p "$OUT_DIR"
 
 metric() { # prometheus 텍스트에서 이름·라벨이 일치하는 값의 합
-  curl -s "$MGMT_URL/actuator/prometheus" | awk -v p="$1" 'index($0, p) == 1 {s += $NF} END {printf "%d\n", s}'
+  curl -sf -u "$MGMT_AUTH" "$MGMT_URL/actuator/prometheus" | awk -v p="$1" 'index($0, p) == 1 {s += $NF} END {printf "%d\n", s}'
 }
 rebuild_queries() { # 피드 재구성(과 DB 대체 경로)이 쓰는 "팔로잉 전원의 최근 글" 쿼리 실행 수
   "${MYSQL_ROOT[@]}" -e "SELECT IFNULL(SUM(COUNT_STAR),0) FROM performance_schema.events_statements_summary_by_digest

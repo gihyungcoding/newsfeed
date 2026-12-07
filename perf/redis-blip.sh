@@ -12,11 +12,12 @@ VUS=${4:-20}
 BLIP_MS=${5:-500}
 BASE_URL=${BASE_URL:-http://localhost:8082}
 MGMT_URL=${MGMT_URL:-http://localhost:8091}
+MGMT_AUTH=${MGMT_AUTH:-monitor:local-monitor}   # 관리 포트 지표 계정 (local 프로필 값, docs/case-studies/17)
 OUT_DIR="$(cd "$(dirname "$0")" && pwd)/results"
 mkdir -p "$OUT_DIR"
 
 metric() {
-  curl -s "$MGMT_URL/actuator/prometheus" | awk -v p="$1" 'index($0, p) == 1 {s += $NF} END {printf "%d\n", s}'
+  curl -sf -u "$MGMT_AUTH" "$MGMT_URL/actuator/prometheus" | awk -v p="$1" 'index($0, p) == 1 {s += $NF} END {printf "%d\n", s}'
 }
 
 echo "== 캐시 채우기와 워밍업"
