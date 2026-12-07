@@ -54,6 +54,7 @@ spring:
 management:
   # Actuator는 앱 포트와 분리한다. 인증 인터셉터는 /api/**만 보므로, 같은 포트에 두면 지표(URI 패턴, JVM,
   # 커넥션 풀 상태 등)가 누구에게나 공개된다. 관리 포트는 내부망(LB 헬스 체크, 지표 수집기)에만 연다.
+  # 망 분리만 믿지 않는다 — 헬스 외에는 계정이 있어야 한다(newsfeed.management.auth, docs/case-studies/17).
   server:
     port: ${MANAGEMENT_PORT:8091}
   endpoints:
@@ -99,6 +100,12 @@ newsfeed:
   idempotency:                   # 글·답글 작성의 Idempotency-Key
     retention: 24h               # 클라이언트 재시도 구간보다 길게
     purge-interval: 10m
+  management:
+    auth:                        # 관리 포트 계정 (docs/case-studies/17). 값은 {bcrypt}$2a$... 형식
+      # 비워 두면 그 계정은 없다 — 지표(monitor)나 DLT 조회·재처리(operator)를 아무도 부를 수 없다(닫힌 쪽이 기본).
+      # 로컬 실행은 local 프로필이 개발용 값을 넣는다 (application-local.yml)
+      monitor-password: ${MANAGEMENT_MONITOR_PASSWORD:}
+      operator-password: ${MANAGEMENT_OPERATOR_PASSWORD:}
   dead-letter:                   # DLT 재처리 (관리 포트 /actuator/deadletters)
     max-replays: 3               # 한 메시지의 재처리 한도 — 넘으면 보류
     replay-timeout: 30s          # 한 번 실행의 시간 상한
