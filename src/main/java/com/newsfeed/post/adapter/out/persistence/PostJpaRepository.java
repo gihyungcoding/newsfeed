@@ -51,6 +51,10 @@ interface PostJpaRepository extends JpaRepository<PostJpaEntity, Long> {
     @Query("update PostJpaEntity p set p.deletedAt = :at where p.id = :id and p.deletedAt is null")
     int markDeleted(@Param("id") long id, @Param("at") Instant at);
 
+    // 좋아요·답글 쓰기의 첫 문장. 삭제(markDeleted)와도 이 행에서 줄을 서므로, 지워지는 중인 글에 쓰지 않는다
+    @Query(value = "SELECT id FROM posts WHERE id = :id AND deleted_at IS NULL FOR UPDATE", nativeQuery = true)
+    Optional<Long> lockLive(@Param("id") long id);
+
     @Modifying
     @Query("update PostJpaEntity p set p.likeCount = p.likeCount + :delta where p.id = :postId")
     int incrementLikeCount(@Param("postId") long postId, @Param("delta") int delta);

@@ -37,6 +37,9 @@ public interface PostRepositoryPort {
     Map<Long, PostCounts> findCountsByIds(List<Long> postIds);
 
     /** posts.like_count를 원자적으로 증감한다 (UPDATE ... SET x = x + delta). */
+    /** 살아 있는 글이면 행을 배타 잠금하고 true. */
+    boolean lockLive(long postId);
+
     void incrementLikeCount(long postId, int delta);
 
     void incrementReplyCount(long postId, int delta);

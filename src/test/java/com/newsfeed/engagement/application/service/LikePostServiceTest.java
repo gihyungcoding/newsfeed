@@ -5,8 +5,6 @@ import com.newsfeed.engagement.application.port.out.EngagementEventPublisherPort
 import com.newsfeed.engagement.application.port.out.LikeRepositoryPort;
 import com.newsfeed.engagement.domain.event.PostLikedEvent;
 import com.newsfeed.engagement.domain.event.PostUnlikedEvent;
-import com.newsfeed.post.application.port.in.GetPostsByIdsUseCase;
-import com.newsfeed.post.application.port.in.GetPostsByIdsUseCase.PostView;
 import com.newsfeed.post.application.port.in.UpdatePostCountsUseCase;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -15,8 +13,6 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
 
-import java.time.Instant;
-import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -31,8 +27,6 @@ class LikePostServiceTest {
     @Mock
     LikeRepositoryPort likeRepository;
     @Mock
-    GetPostsByIdsUseCase getPostsByIdsUseCase;
-    @Mock
     UpdatePostCountsUseCase updatePostCountsUseCase;
     @Mock
     EngagementEventPublisherPort eventPublisher;
@@ -40,13 +34,9 @@ class LikePostServiceTest {
     @InjectMocks
     LikePostService likePostService;
 
-    private PostView existingPost() {
-        return new PostView(100L, 1L, "content", 0, 0, Instant.now());
-    }
-
     @Test
     void 좋아요하면_저장과_횟수_증가와_이벤트_발행이_일어난다() {
-        given(getPostsByIdsUseCase.list(List.of(100L))).willReturn(List.of(existingPost()));
+        given(updatePostCountsUseCase.lockLivePost(100L)).willReturn(true);
         given(likeRepository.exists(100L, 2L)).willReturn(false);
 
         likePostService.like(100L, 2L);
@@ -58,7 +48,7 @@ class LikePostServiceTest {
 
     @Test
     void 존재하지_않는_포스트에_좋아요하면_404다() {
-        given(getPostsByIdsUseCase.list(List.of(100L))).willReturn(List.of());
+        given(updatePostCountsUseCase.lockLivePost(100L)).willReturn(false);
 
         assertThatThrownBy(() -> likePostService.like(100L, 2L))
                 .isInstanceOfSatisfying(ApiException.class,
@@ -69,7 +59,7 @@ class LikePostServiceTest {
 
     @Test
     void 이미_좋아요_상태면_멱등하게_통과한다() {
-        given(getPostsByIdsUseCase.list(List.of(100L))).willReturn(List.of(existingPost()));
+        given(updatePostCountsUseCase.lockLivePost(100L)).willReturn(true);
         given(likeRepository.exists(100L, 2L)).willReturn(true);
 
         likePostService.like(100L, 2L);
@@ -80,7 +70,7 @@ class LikePostServiceTest {
 
     @Test
     void 동시_중복_좋아요_경합은_조용히_흡수한다() {
-        given(getPostsByIdsUseCase.list(List.of(100L))).willReturn(List.of(existingPost()));
+        given(updatePostCountsUseCase.lockLivePost(100L)).willReturn(true);
         given(likeRepository.exists(100L, 2L)).willReturn(false);
         willThrow(new DataIntegrityViolationException("duplicate key")).given(likeRepository).insert(100L, 2L);
 

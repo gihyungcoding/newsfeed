@@ -12,6 +12,14 @@ package com.newsfeed.post.application.port.in;
  */
 public interface UpdatePostCountsUseCase {
 
+    /**
+     * 살아 있는 글이면 그 행을 배타 잠금(SELECT ... FOR UPDATE)하고 true를 돌려준다.
+     * 횟수를 바꿀 트랜잭션은 좋아요·답글 행을 쓰기 전에 이것을 먼저 부른다.
+     * 자식 행 INSERT의 외래 키 검사가 글 행에 공유 잠금을 걸고, 뒤이은 횟수 UPDATE가 배타 잠금을 요구해서,
+     * 같은 글에 동시에 쓰는 두 트랜잭션이 서로의 업그레이드를 기다리는 데드락을 막는다 (docs/case-studies/15).
+     */
+    boolean lockLivePost(long postId);
+
     void incrementLikeCount(long postId, int delta);
 
     void incrementReplyCount(long postId, int delta);

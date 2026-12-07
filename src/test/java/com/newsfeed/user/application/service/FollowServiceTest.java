@@ -14,6 +14,8 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
 
+import java.util.List;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -44,8 +46,7 @@ class FollowServiceTest {
 
     @Test
     void 팔로우하면_관계_저장과_횟수_증가와_이벤트_발행이_일어난다() {
-        given(userRepository.existsById(1L)).willReturn(true);
-        given(userRepository.existsById(2L)).willReturn(true);
+        given(userRepository.lockInIdOrder(1L, 2L)).willReturn(List.of(1L, 2L));
         given(followRepository.exists(1L, 2L)).willReturn(false);
 
         followService.follow(1L, 2L);
@@ -65,8 +66,7 @@ class FollowServiceTest {
 
     @Test
     void 이미_팔로우_중이면_충돌_오류가_난다() {
-        given(userRepository.existsById(1L)).willReturn(true);
-        given(userRepository.existsById(2L)).willReturn(true);
+        given(userRepository.lockInIdOrder(1L, 2L)).willReturn(List.of(1L, 2L));
         given(followRepository.exists(1L, 2L)).willReturn(true);
 
         assertThatThrownBy(() -> followService.follow(1L, 2L))
@@ -78,8 +78,7 @@ class FollowServiceTest {
 
     @Test
     void 동시_중복_팔로우_경합은_409로_변환된다() {
-        given(userRepository.existsById(1L)).willReturn(true);
-        given(userRepository.existsById(2L)).willReturn(true);
+        given(userRepository.lockInIdOrder(1L, 2L)).willReturn(List.of(1L, 2L));
         given(followRepository.exists(1L, 2L)).willReturn(false);
         // exists 통과 후 INSERT 시점에 다른 트랜잭션이 먼저 커밋한 상황
         willThrow(new DataIntegrityViolationException("duplicate key"))
@@ -94,12 +93,15 @@ class FollowServiceTest {
 
     @Test
     void 횟수_갱신은_항상_id_오름차순으로_잠금을_획득한다() {
-        given(userRepository.existsById(anyLong())).willReturn(true);
+        given(userRepository.lockInIdOrder(1L, 2L)).willReturn(List.of(1L, 2L));
+        given(userRepository.lockInIdOrder(5L, 3L)).willReturn(List.of(3L, 5L));
         given(followRepository.exists(anyLong(), anyLong())).willReturn(false);
 
         // follower(1) < target(2): following(1) 먼저
         followService.follow(1L, 2L);
-        InOrder ascending = inOrder(userRepository);
+        InOrder ascending = inOrder(userRepository, followRepository);
+        ascending.verify(userRepository).lockInIdOrder(1L, 2L);   // 잠금이 어떤 쓰기보다 먼저
+        ascending.verify(followRepository).insert(1L, 2L);
         ascending.verify(userRepository).incrementFollowingCount(1L, 1);
         ascending.verify(userRepository).incrementFollowerCount(2L, 1);
 
@@ -112,12 +114,13 @@ class FollowServiceTest {
 
     @Test
     void 존재하지_않는_사용자를_팔로우하면_404다() {
-        given(userRepository.existsById(1L)).willReturn(true);
-        given(userRepository.existsById(99L)).willReturn(false);
+        given(userRepository.lockInIdOrder(1L, 99L)).willReturn(List.of(1L));
 
         assertThatThrownBy(() -> followService.follow(1L, 99L))
                 .isInstanceOfSatisfying(ApiException.class,
                         e -> assertThat(e.code()).isEqualTo("USER_NOT_FOUND"));
+
+        verify(followRepository, never()).insert(1L, 99L);
     }
 
     @Test

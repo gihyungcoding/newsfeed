@@ -2,6 +2,7 @@ package com.newsfeed.user.adapter.out.persistence;
 
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -11,7 +12,11 @@ interface FollowJpaRepository extends JpaRepository<FollowJpaEntity, FollowJpaEn
 
     boolean existsById_FollowerIdAndId_FolloweeId(long followerId, long followeeId);
 
-    long deleteById_FollowerIdAndId_FolloweeId(long followerId, long followeeId);
+    // 파생 삭제(deleteBy...)는 엔티티를 읽은 뒤 지운다. 그 사이 다른 트랜잭션이 지우면
+    // "Unexpected row count 0" 낙관적 락 예외가 난다. DELETE 한 문장으로 지우고 지운 행 수로 판정한다.
+    @Modifying
+    @Query("delete from FollowJpaEntity f where f.id.followerId = :followerId and f.id.followeeId = :followeeId")
+    int deleteFollow(@Param("followerId") long followerId, @Param("followeeId") long followeeId);
 
     // idx_follows_followee(followee_id, follower_id) 인덱스를 그대로 타는 범위 조회
     @Query("select f.id.followerId from FollowJpaEntity f "

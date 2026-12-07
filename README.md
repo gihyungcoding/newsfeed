@@ -141,7 +141,7 @@ curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'    # likeCount=1, replyCount=
 ./gradlew test      # Docker 필요 (Testcontainers가 MySQL·Redis·Kafka를 띄움)
 ```
 
-**150개 테스트, 모두 통과.**
+**154개 테스트, 모두 통과.**
 
 | 종류 | 대상 |
 |------|------|
@@ -151,6 +151,7 @@ curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'    # likeCount=1, replyCount=
 | 시간·경계 시나리오 | 캐시 TTL 만료 후의 쓰기·재구성(키 삭제로 재현), 같은 밀리초 항목의 페이지 경계(created_at 정렬로 재현) |
 | 장애 주입·중복 전달 | Kafka 발행 1회 실패 후에도 팔로워 피드 도착(outbox 재시도), 팬아웃 반복 실패 시 DLT 적재와 원인 수정 후 재처리(재실패 메시지 반복 방지·횟수 한도), 같은 이벤트 재처리·상한 밖 지연 중복에도 피드 불변 |
 | 재시도 안전성 | 같은 Idempotency-Key의 순차·동시 재시도에 글·답글 1개, 키를 다른 본문에 재사용하면 422 |
+| 동시 쓰기 | 같은 사용자·같은 글에 8개 스레드가 팔로우·좋아요·답글을 몰아도 500 없음, 횟수 컬럼이 실제 행 수와 일치 |
 | Redis 장애 | 테스트 Redis를 실제로 `docker pause`한 채 API 정상 응답, 복구 후 장애 중 글의 팬아웃·갱신을 놓친 캐시 정리, 팬아웃이 DLT로 버려지지 않음 |
 
 테스트 밖의 측정·장애 주입 도구도 저장소에 있습니다.
@@ -183,6 +184,7 @@ curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'    # likeCount=1, replyCount=
 | [12](docs/case-studies/12-author-posts-replies-rebuild-race.md) | celebrity 글과 답글 캐시에도 남아 있던 재구성 경쟁 | 케이스 11에서 범위 밖으로 둔 한계 → 재현 테스트 | 커밋 직후 동기 갱신이라 피드보다 창이 열리기 쉬움, 캐시별 복사 대신 공통 완전성 규칙으로 올림, 재시도 여부를 캐시 성격에 따라 다르게 |
 | [13](docs/case-studies/13-dead-letter-replay.md) | DLT에 쌓인 메시지를 되돌릴 방법이 없음 | 케이스 05·08의 남은 과제 → 재현 테스트 | 재처리 안전성은 컨슈머 성질(순서 무관·멱등)로 판단해 토픽 허용 목록, 시작 시점 끝 오프셋으로 재실패 반복 차단, 헤더로 재처리 횟수를 이어 한도 후 보류 |
 | [14](docs/case-studies/14-circuit-breaker-false-open.md) | Redis가 0.5초 멈췄는데 5초간 503이 쏟아짐 | 재구성 부하 측정의 기준선 이상 → 장애 주입 재현 | 건수 기준 창은 트래픽이 늘면 짧아짐, 시간 기준 창으로 순간 정지와 장애를 구분(감지 0.4→2.2초의 대가를 측정), 보호 장치의 "켜지지 말아야 할 때" 시험 — 순간 정지 시 실패 5,871 → 3건 |
+| [15](docs/case-studies/15-concurrent-counter-write-deadlock.md) | 같은 사용자·같은 글에 동시에 쓰면 500 | 케이스 14 측정 중 로그 → 재현 테스트 → 같은 구조 검색 | 외래 키 검사의 공유 잠금과 횟수 UPDATE의 잠금 업그레이드 데드락(애플리케이션 문장 순서만 맞춘 기존 예방이 틀렸던 이유), 부모 행 선잠금, 읽은 뒤 지우는 파생 삭제, 테스트로 필요성을 보일 수 없는 잠금은 빼기 — 인기 글 답글 동시 작성 시 500 70% → 0 |
 
 ## 개발 중 실제로 겪고 해결한 문제들
 
@@ -193,11 +195,10 @@ curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'    # likeCount=1, replyCount=
 | 컨텍스트 경계 누수 | `fanout`이 `user.domain.FollowCounts`를 직접 참조 (port.in 반환 타입도 공개 계약의 일부) | ArchUnit이 검출 → 반환 타입을 `int`/전용 뷰 레코드로 좁힘, 규칙 보강 |
 | 좋아요를 눌러도 횟수가 0 | `Post`에 박제된 횟수가 TTL 1시간짜리 콘텐츠 캐시에 같이 담겨 갱신 안 됨 | 불변 콘텐츠(`Post`)와 가변 횟수(`PostCounts`)를 별도 캐시로 분리 |
 | 앱 부팅 실패 (`ConflictingBeanDefinitionException`) | 두 컨텍스트에 같은 이름의 `SpringEventPublisherAdapter` | 컨텍스트 접두어로 클래스명 구분 |
-| 동시 중복 팔로우 시 횟수 이중 증가 위험 | 복합키 엔티티의 `save()`가 INSERT가 아닌 merge로 동작 | `Persistable.isNew()=true` + `saveAndFlush`, 상호 팔로우 데드락은 id 오름차순 잠금으로 예방 |
+| 동시 중복 팔로우 시 횟수 이중 증가 위험 | 복합키 엔티티의 `save()`가 INSERT가 아닌 merge로 동작 | `Persistable.isNew()=true` + `saveAndFlush`. 동시 요청의 데드락은 이때의 예방(UPDATE 순서 맞추기)으로 막히지 않았다 → [케이스 15](docs/case-studies/15-concurrent-counter-write-deadlock.md) |
 
 ## 알려진 한계와 다음 단계
 
-- **같은 사용자 쌍의 동시 팔로우·언팔로우에서 500**: 데드락과 낙관적 락 예외가 부하 측정에서 드러났습니다(약 6,000건 중 7건) → [케이스 14](docs/case-studies/14-circuit-breaker-false-open.md) §7
 - **관리 포트에 인증 없음**: 지표와 DLT 재처리(쓰기 작업)가 내부망 전용 포트로만 보호됩니다. 분산 트레이싱·알림 라우팅(Alertmanager)도 아직 없습니다 → [케이스 13](docs/case-studies/13-dead-letter-replay.md) §6, [케이스 08](docs/case-studies/08-failure-detection-observability.md) §5
 - celebrity 포스트의 **깊은 페이지네이션 미지원** (`author-posts` 캐시는 최근 100개) → [docs/03-detailed-design.md §3.4](docs/03-detailed-design.md)
 - 인증은 헤더 신뢰 방식, 처리율 제한은 고정 윈도 — 각각 JWT / 토큰 버킷으로 교체 지점이 한 곳에 격리되어 있음

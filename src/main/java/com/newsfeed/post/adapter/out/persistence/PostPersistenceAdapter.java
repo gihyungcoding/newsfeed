@@ -79,6 +79,11 @@ class PostPersistenceAdapter implements PostRepositoryPort {
     }
 
     @Override
+    public boolean lockLive(long postId) {
+        return postJpaRepository.lockLive(postId).isPresent();
+    }
+
+    @Override
     public void incrementLikeCount(long postId, int delta) {
         postJpaRepository.incrementLikeCount(postId, delta);
     }

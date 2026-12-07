@@ -18,6 +18,11 @@ public class UpdatePostCountsService implements UpdatePostCountsUseCase {
     }
 
     @Override
+    public boolean lockLivePost(long postId) {
+        return postRepository.lockLive(postId);
+    }
+
+    @Override
     public void incrementLikeCount(long postId, int delta) {
         postRepository.incrementLikeCount(postId, delta);
         eventPublisher.publish(new PostCountsChangedEvent(postId, delta, 0));

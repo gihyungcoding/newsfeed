@@ -77,7 +77,7 @@
 
 횟수의 **원천(source of truth)은 DB 행**(`post_likes`, `replies`, `follows`의 실제 행 수)이다. 조회 성능을 위해 두 겹으로 비정규화한다.
 
-1. DB `posts.like_count`, `posts.reply_count`, `users.follower_count` 컬럼 — 좋아요/답글/팔로우 트랜잭션 안에서 원자적 `UPDATE ... SET x = x + 1`
+1. DB `posts.like_count`, `posts.reply_count`, `users.follower_count` 컬럼 — 좋아요/답글/팔로우 트랜잭션 안에서 원자적 `UPDATE ... SET x = x + 1`. 이 트랜잭션은 자식 행을 쓰기 **전에** 횟수가 있는 부모 행(`posts`, 두 `users`)을 id 순으로 `SELECT ... FOR UPDATE`한다. 자식 행 INSERT의 외래 키 검사가 부모 행에 공유 잠금을 걸고 횟수 UPDATE가 배타 잠금을 요구해서, 같은 부모에 동시에 쓰는 두 트랜잭션이 서로의 잠금 업그레이드를 기다리는 데드락이 나기 때문이다 ([케이스 15](case-studies/15-concurrent-counter-write-deadlock.md))
 2. Redis `cnt:*` Hash — 같은 쓰기 경로에서 `HINCRBY` (키가 있을 때만), miss 시 DB 컬럼값으로 재적재
 
 Redis 증분이 유실돼도(TTL 만료, 장애) 다음 miss 때 DB 컬럼값으로 복구되므로 오차가 자가 치유된다.
@@ -141,14 +141,16 @@ GET /api/feed?cursor={nextCursor}&size=20
 
 ```
 좋아요:   POST /api/posts/{postId}/like
-1. post_likes에 INSERT (PK = (post_id, user_id) → 중복 좋아요는 DB가 차단, 멱등)
-2. 같은 트랜잭션에서 posts.like_count + 1
-3. 커밋 후 Redis: HINCRBY cnt:post:{postId} likes 1 (키가 있을 때만)
+1. posts 행을 FOR UPDATE (살아 있는 글이 아니면 404) — 같은 글의 좋아요는 여기서 줄을 선다
+2. post_likes에 INSERT (PK = (post_id, user_id) → 중복 좋아요는 DB가 차단, 멱등)
+3. 같은 트랜잭션에서 posts.like_count + 1
+4. 커밋 후 Redis: HINCRBY cnt:post:{postId} likes 1 (키가 있을 때만)
 
-좋아요 취소: DELETE — 위의 역연산 (DELETE 행, count - 1, HINCRBY -1)
+좋아요 취소: DELETE — 위의 역연산 (DELETE 한 문장으로 지운 행 수를 보고, count - 1, HINCRBY -1).
+            글 행을 먼저 잠그지 않는다 — 잡는 잠금이 지우는 행과 횟수 UPDATE뿐이라 순환 대기가 생기지 않는다
 
 답글:     POST /api/posts/{postId}/replies
-1. replies에 INSERT + posts.reply_count + 1 (한 트랜잭션)
+1. posts 행을 FOR UPDATE → replies에 INSERT + posts.reply_count + 1 (한 트랜잭션)
 2. 커밋 후 Redis: ZADD post-replies:{postId}, HINCRBY cnt:post:{postId} replies 1, 답글 캐시 적재
 ```
 

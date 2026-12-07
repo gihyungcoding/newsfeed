@@ -6,13 +6,11 @@ import com.newsfeed.engagement.application.port.out.EngagementEventPublisherPort
 import com.newsfeed.engagement.application.port.out.LikeRepositoryPort;
 import com.newsfeed.engagement.domain.event.PostLikedEvent;
 import com.newsfeed.engagement.domain.event.PostUnlikedEvent;
-import com.newsfeed.post.application.port.in.GetPostsByIdsUseCase;
 import com.newsfeed.post.application.port.in.UpdatePostCountsUseCase;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.List;
 
 /**
  * 좋아요/취소. FollowService(user 컨텍스트)와 같은 구조 — DB 쓰기(관계 + 횟수 증감)는
@@ -25,16 +23,13 @@ import java.util.List;
 public class LikePostService implements LikePostUseCase {
 
     private final LikeRepositoryPort likeRepository;
-    private final GetPostsByIdsUseCase getPostsByIdsUseCase;
     private final UpdatePostCountsUseCase updatePostCountsUseCase;
     private final EngagementEventPublisherPort eventPublisher;
 
     public LikePostService(LikeRepositoryPort likeRepository,
-                           GetPostsByIdsUseCase getPostsByIdsUseCase,
                            UpdatePostCountsUseCase updatePostCountsUseCase,
                            EngagementEventPublisherPort eventPublisher) {
         this.likeRepository = likeRepository;
-        this.getPostsByIdsUseCase = getPostsByIdsUseCase;
         this.updatePostCountsUseCase = updatePostCountsUseCase;
         this.eventPublisher = eventPublisher;
     }
@@ -42,14 +37,17 @@ public class LikePostService implements LikePostUseCase {
     @Override
     @Transactional
     public void like(long postId, long userId) {
-        requirePostExists(postId);
+        // 글 행을 먼저 잠근다 — 같은 글의 좋아요는 여기서 줄을 선다 (UpdatePostCountsUseCase.lockLivePost)
+        if (!updatePostCountsUseCase.lockLivePost(postId)) {
+            throw ApiException.notFound("POST_NOT_FOUND", "포스트를 찾을 수 없습니다: " + postId);
+        }
         if (likeRepository.exists(postId, userId)) {
             return; // 이미 좋아요 상태 — 멱등
         }
         try {
             likeRepository.insert(postId, userId);
         } catch (DataIntegrityViolationException e) {
-            // exists 확인과 insert 사이의 동시 중복 좋아요 경합 — 복합 PK가 최종 방어, 멱등하게 흡수
+            // 같은 글은 위의 잠금으로 줄을 서므로 여기 올 일이 없다 — 복합 PK가 최종 방어, 멱등하게 흡수
             return;
         }
         updatePostCountsUseCase.incrementLikeCount(postId, 1);
@@ -59,6 +57,7 @@ public class LikePostService implements LikePostUseCase {
     @Override
     @Transactional
     public void unlike(long postId, long userId) {
+        // 글 행을 먼저 잠그지 않아도 된다 — FollowService.unfollow와 같은 이유 (docs/case-studies/15)
         if (!likeRepository.delete(postId, userId)) {
             return; // 좋아요 상태가 아니었음 — 멱등
         }
@@ -66,9 +65,4 @@ public class LikePostService implements LikePostUseCase {
         eventPublisher.publish(new PostUnlikedEvent(postId, userId));
     }
 
-    private void requirePostExists(long postId) {
-        if (getPostsByIdsUseCase.list(List.of(postId)).isEmpty()) {
-            throw ApiException.notFound("POST_NOT_FOUND", "포스트를 찾을 수 없습니다: " + postId);
-        }
-    }
 }
