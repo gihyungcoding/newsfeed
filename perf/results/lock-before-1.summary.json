@@ -1,0 +1,19 @@
+{
+  "label": "ab-before-1",
+  "mode": "churn",
+  "post_rate": 50,
+  "follow_rate": 100,
+  "feed_reads": 5313,
+  "feed_rps": 176.7,
+  "feed_latency_ms": {
+    "p(50)": 72.9,
+    "p(95)": 296.0,
+    "p(99)": 527.8,
+    "max": 1286.9
+  },
+  "feed_non_200_rate": 0,
+  "rebuild_queries": 1463,
+  "db_fallback": 0,
+  "rejected_503": 0,
+  "hikari_pending_max": 59
+}
