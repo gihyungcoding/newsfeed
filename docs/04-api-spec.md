@@ -4,6 +4,7 @@
 
 - Base URL: `http://localhost:8080`
 - 운영 엔드포인트(`/actuator/health/readiness`, `/actuator/metrics`)는 별도 관리 포트(기본 8091)에만 있다. 앱 포트에서는 404
+  - 관리 포트 인증(HTTP Basic, [케이스 17](case-studies/17-management-port-auth.md)): `/actuator/health/**`는 열려 있다. 지표(`prometheus`, `metrics`, `info`)는 `monitor` 또는 `operator`, 나머지(DLT 포함)는 `operator`만. 자격 증명이 없거나 틀리면 401, 역할이 모자라면 403
 - 인증: `X-USER-ID: {userId}` 헤더 (사용자 생성 API 제외 전부 필수)
 - 처리율 제한 초과 시: `429 Too Many Requests`
 - **멱등키** (`POST /api/posts`, `POST /api/posts/{postId}/replies`): `Idempotency-Key: {클라이언트가 만든 고유값}` 헤더를 보내면, 같은 키로 재시도한 요청은 새로 만들지 않고 처음 결과를 `201`로 그대로 돌려준다. 응답을 받지 못해 성공 여부를 모를 때(타임아웃 등) 같은 키로 안심하고 재시도하면 된다.
@@ -205,13 +206,13 @@ X-USER-ID: 2
 - 컨슈머: feed 컨텍스트 — `followerId`의 피드 캐시 무효화(순서·중복과 무관)
 - 처리 실패: 백오프 재시도 후 `follow-changed.DLT`
 
-### DLT 재처리 (관리 포트, 내부망 전용)
+### DLT 재처리 (관리 포트, `operator` 계정)
 
 원인을 고친 뒤 DLT의 메시지를 원래 토픽으로 되돌린다 ([케이스 13](case-studies/13-dead-letter-replay.md)). 앱 포트에는 없다.
 
 ```
-GET  :8091/actuator/deadletters
-POST :8091/actuator/deadletters/{topic}   {"max": 100}
+GET  :8091/actuator/deadletters                                  (Authorization: Basic operator:…)
+POST :8091/actuator/deadletters/{topic}   {"max": 100}          (Authorization: Basic operator:…)
 ```
 
 - `GET`: 재처리할 수 있는 토픽마다 남은 수(`count`)와 가장 오래된 10개(`oldest`: 파티션·오프셋·키·본문·재처리 횟수·원인 예외)

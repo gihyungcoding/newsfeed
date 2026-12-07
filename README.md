@@ -84,10 +84,10 @@ Java 21 · Spring Boot 4.1 · Spring Data JPA · Flyway · MySQL 8.4 · Redis 7.
 
 ```bash
 docker compose up -d --wait     # MySQL · Redis · Kafka 기동
-./gradlew bootRun               # API: http://localhost:8080, Actuator(헬스·지표): http://localhost:8091
+./gradlew bootRun --args='--spring.profiles.active=local'   # API: http://localhost:8080, Actuator(헬스·지표): http://localhost:8091
 ```
 
-> 8080이 이미 사용 중이면 `./gradlew bootRun --args='--server.port=8082'`. Actuator는 앱 포트와 분리된 관리 포트(`MANAGEMENT_PORT`, 기본 8091)에만 있다 — 내부망(LB 헬스 체크, 지표 수집기)에만 연다.
+> 8080이 이미 사용 중이면 `--args='--spring.profiles.active=local --server.port=8082'`. Actuator는 앱 포트와 분리된 관리 포트(`MANAGEMENT_PORT`, 기본 8091)에만 있다 — 내부망(LB 헬스 체크, 지표 수집기)에만 연다. 헬스 외에는 계정이 필요하다: 지표는 `monitor`, DLT 조회·재처리는 `operator`. 비밀번호는 `MANAGEMENT_MONITOR_PASSWORD`·`MANAGEMENT_OPERATOR_PASSWORD`(`{bcrypt}…` 형식)로 주고, 비워 두면 그 계정의 엔드포인트는 닫힌다. `local` 프로필은 개발용 값(`local-monitor`, `local-operator`)을 넣는다 ([케이스 17](docs/case-studies/17-management-port-auth.md)).
 
 관측성(선택) — 지표·경보·대시보드:
 
@@ -95,7 +95,7 @@ docker compose up -d --wait     # MySQL · Redis · Kafka 기동
 docker compose --profile observability up -d   # Prometheus http://localhost:9090 (Alerts 탭), Grafana http://localhost:3000
 ```
 
-앱의 관리 포트(8091)를 수집한다. 대시보드 "Newsfeed — 장애 탐지"와 경보 규칙 9개가 자동으로 올라온다 ([케이스 08](docs/case-studies/08-failure-detection-observability.md)).
+앱의 관리 포트(8091)를 `monitor` 계정으로 수집한다. 대시보드 "Newsfeed — 장애 탐지"와 경보 규칙 9개가 자동으로 올라온다 ([케이스 08](docs/case-studies/08-failure-detection-observability.md)).
 
 ### 5분 데모
 
@@ -141,7 +141,7 @@ curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'    # likeCount=1, replyCount=
 ./gradlew test      # Docker 필요 (Testcontainers가 MySQL·Redis·Kafka를 띄움)
 ```
 
-**155개 테스트, 모두 통과.**
+**164개 테스트, 모두 통과.**
 
 | 종류 | 대상 |
 |------|------|
@@ -159,7 +159,7 @@ curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'    # likeCount=1, replyCount=
 - `perf/` — k6 피드 조회 부하 테스트, 요청당 Redis 명령·SQL 수 집계 ([케이스 03](docs/case-studies/03-feed-read-path-round-trips.md))
 - `fault-injection/detect.sh` — 배경 트래픽을 흘리며 Redis·Kafka 장애를 주입하고, Prometheus 경보가 울리기까지(탐지 시간)와 복구 후 해제까지를 측정 ([케이스 08](docs/case-studies/08-failure-detection-observability.md))
 - `fault-injection/redis-down.sh` — Redis를 멈추거나(`stop`) 동결(`pause`)한 채 주요 API의 응답과 복구 후 반영 여부 확인 ([케이스 07](docs/case-studies/07-redis-outage-total-failure.md))
-- `GET/POST :8091/actuator/deadletters` — DLT에 쌓인 메시지 확인과 원래 토픽으로 재처리(토픽 허용 목록, 실행 시작 시점까지만, 3회 넘으면 보류) ([케이스 13](docs/case-studies/13-dead-letter-replay.md))
+- `GET/POST :8091/actuator/deadletters` (`operator` 계정) — DLT에 쌓인 메시지 확인과 원래 토픽으로 재처리(토픽 허용 목록, 실행 시작 시점까지만, 3회 넘으면 보류) ([케이스 13](docs/case-studies/13-dead-letter-replay.md))
 - `perf/redis-blip.sh` — 조회 부하 중 Redis를 잠깐(기본 0.5초) 또는 길게 멈추고 실패 수·서킷 열림 시간을 측정 ([케이스 14](docs/case-studies/14-circuit-breaker-false-open.md))
 - `perf/rebuild-load.sh` — 피드 캐시가 비었거나(cold) 글·팔로우 변경이 섞일 때(churn)의 처리량·지연·재구성 수·커넥션 풀 대기 ([케이스 14](docs/case-studies/14-circuit-breaker-false-open.md))
 - `fault-injection/kafka-down.sh` — 브로커를 내린 채 글을 쓰고 복구 후 팔로워 피드 도착 여부 확인, 앱 강제 종료 옵션 ([케이스 05](docs/case-studies/05-post-created-event-loss.md))
@@ -187,6 +187,7 @@ curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'    # likeCount=1, replyCount=
 | [14](docs/case-studies/14-circuit-breaker-false-open.md) | Redis가 0.5초 멈췄는데 5초간 503이 쏟아짐 | 재구성 부하 측정의 기준선 이상 → 장애 주입 재현 | 건수 기준 창은 트래픽이 늘면 짧아짐, 시간 기준 창으로 순간 정지와 장애를 구분(감지 0.4→2.2초의 대가를 측정), 보호 장치의 "켜지지 말아야 할 때" 시험 — 순간 정지 시 실패 5,871 → 3건 |
 | [15](docs/case-studies/15-concurrent-counter-write-deadlock.md) | 같은 사용자·같은 글에 동시에 쓰면 500 | 케이스 14 측정 중 로그 → 재현 테스트 → 같은 구조 검색 | 외래 키 검사의 공유 잠금과 횟수 UPDATE의 잠금 업그레이드 데드락(애플리케이션 문장 순서만 맞춘 기존 예방이 틀렸던 이유), 부모 행 선잠금, 읽은 뒤 지우는 파생 삭제, 테스트로 필요성을 보일 수 없는 잠금은 빼기 — 인기 글 답글 동시 작성 시 500 70% → 0 |
 | [16](docs/case-studies/16-outbox-relay-gap-lock.md) | 브로커가 멈추면 글 작성이 커넥션 풀째 멈춤 | 커넥션 풀 대기 조사 → 요청 종류별 측정 → 잠금 대기 표본 → 장애 주입 | REPEATABLE READ의 잠그는 읽기가 테이블 끝 간격까지 잠가 큐 테이블의 모든 INSERT를 막음(행 잠금만 센 케이스 05의 전제), 릴레이만 READ COMMITTED, 요청 1건짜리 장애 주입의 한계, 효과가 없던 평상시 풀 압박과 측정 환경(CPU 포화)의 한계 — 브로커 20초 정지 중 글 작성 실패 42~66건 → 0 |
+| [17](docs/case-studies/17-management-port-auth.md) | "내부망 전용" 관리 포트가 같은 망의 누구에게나 DLT 재처리를 허용 | 케이스 13의 감수 항목 재검증 → 소켓 바인딩 확인 → LAN 주소로 호출 | 포트 분리는 노출 위치를 정할 뿐 접근 제어가 아님, 읽기 전용 입구에 쓰기 작업이 들어오면 보호 수준을 다시 봐야 함, 역할별 Basic 인증(헬스 열림·지표 monitor·나머지 operator), 앱 포트 API와 체인 분리, 비밀번호 누락 시 닫힘, 인증 실패를 0으로 읽던 측정 스크립트 — 자격 증명 없는 DLT 재처리 200 → 401 |
 
 ## 개발 중 실제로 겪고 해결한 문제들
 
@@ -201,7 +202,8 @@ curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'    # likeCount=1, replyCount=
 
 ## 알려진 한계와 다음 단계
 
-- **관리 포트에 인증 없음**: 지표와 DLT 재처리(쓰기 작업)가 내부망 전용 포트로만 보호됩니다. 분산 트레이싱·알림 라우팅(Alertmanager)도 아직 없습니다 → [케이스 13](docs/case-studies/13-dead-letter-replay.md) §6, [케이스 08](docs/case-studies/08-failure-detection-observability.md) §5
+- **관리 포트 인증은 평문 HTTP 위의 Basic**: 역할별 계정으로 막지만, 전송 구간 암호화(TLS·mTLS)와 감사 로그, 비밀번호 대입 제한은 아직 없습니다 → [케이스 17](docs/case-studies/17-management-port-auth.md) §7
+- **분산 트레이싱·알림 라우팅(Alertmanager) 없음** → [케이스 08](docs/case-studies/08-failure-detection-observability.md) §5
 - **커넥션 풀 크기 미검증**: 글·팔로우 변경이 몰리면 풀 대기가 쌓이지만, 노트북 한 대에서 측정하면 CPU가 포화돼 풀 문제와 구분되지 않습니다. DB·앱·부하기를 분리해 다시 재야 합니다 → [케이스 16](docs/case-studies/16-outbox-relay-gap-lock.md) §7
 - celebrity 포스트의 **깊은 페이지네이션 미지원** (`author-posts` 캐시는 최근 100개) → [docs/03-detailed-design.md §3.4](docs/03-detailed-design.md)
 - 인증은 헤더 신뢰 방식, 처리율 제한은 고정 윈도 — 각각 JWT / 토큰 버킷으로 교체 지점이 한 곳에 격리되어 있음
