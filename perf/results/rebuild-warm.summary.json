@@ -1,0 +1,19 @@
+{
+  "label": "rebuild-warm",
+  "mode": "warm",
+  "post_rate": 0,
+  "follow_rate": 0,
+  "feed_reads": 19986,
+  "feed_rps": 664.9,
+  "feed_latency_ms": {
+    "p(50)": 8.4,
+    "p(95)": 87.6,
+    "p(99)": 211.6,
+    "max": 1480.9
+  },
+  "feed_non_200_rate": 0.5949,
+  "rebuild_queries": 570,
+  "db_fallback": 573,
+  "rejected_503": 11889,
+  "hikari_pending_max": 8
+}
