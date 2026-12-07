@@ -202,7 +202,7 @@ adapter/
 
 ## 3.9 Redis 장애 시 동작 (캐시는 보조 저장소)
 
-Redis는 캐시이므로 멈춰도 서비스는 느려질 뿐 동작해야 한다. 모든 Redis 접근은 `RedisGuard`(명령·연결 타임아웃 300ms + 서킷 브레이커)를 거치고, 기능별로 장애 시 동작을 정했다 ([케이스 07](case-studies/07-redis-outage-total-failure.md)).
+Redis는 캐시이므로 멈춰도 서비스는 느려질 뿐 동작해야 한다. 모든 Redis 접근은 `RedisGuard`(명령·연결 타임아웃 300ms + 서킷 브레이커: 최근 2초 실패율 50%, [케이스 14](case-studies/14-circuit-breaker-false-open.md))를 거치고, 기능별로 장애 시 동작을 정했다 ([케이스 07](case-studies/07-redis-outage-total-failure.md)).
 
 | 기능 | Redis 장애 시 |
 |------|---------------|

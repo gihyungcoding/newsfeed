@@ -1,0 +1,15 @@
+{
+  "label": "blip-before",
+  "redis_pause_ms": 500,
+  "feed_reads": 15025,
+  "feed_non_200": 5871,
+  "feed_latency_ms": {
+    "p(50)": 36.9,
+    "p(95)": 89.7,
+    "p(99)": 192.2,
+    "max": 1171.0
+  },
+  "db_fallback": 218,
+  "rejected_503": 5871,
+  "circuit_open_seconds": 2.4
+}

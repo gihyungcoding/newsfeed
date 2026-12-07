@@ -1,0 +1,15 @@
+{
+  "label": "outage-after",
+  "redis_pause_ms": 10000,
+  "feed_reads": 42995,
+  "feed_non_200": 29618,
+  "feed_latency_ms": {
+    "p(50)": 2.2,
+    "p(95)": 41.0,
+    "p(99)": 66.6,
+    "max": 2499.4
+  },
+  "db_fallback": 1433,
+  "rejected_503": 29618,
+  "circuit_open_seconds": 6.6
+}
