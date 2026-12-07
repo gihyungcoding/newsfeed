@@ -7,6 +7,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
@@ -24,6 +25,12 @@ import java.util.concurrent.TimeUnit;
  *
  * <p>{@code FOR UPDATE SKIP LOCKED}: 앱 인스턴스가 여러 대여도 같은 행을 동시에 집지 않는다.
  * 잠금은 배치를 보내고 응답을 기다리는 동안 유지되므로, 대기 상한(send-timeout)을 짧게 둔다.
+ *
+ * <p><b>READ COMMITTED.</b> 기본 격리 수준(REPEATABLE READ)에서 {@code ORDER BY id LIMIT … FOR UPDATE}는
+ * 읽은 행과 함께 그 뒤의 간격(테이블 끝까지)도 잠근다. outbox의 id는 AUTO_INCREMENT라 모든 새 행이 그 간격에
+ * 들어가므로, 릴레이가 브로커 응답을 기다리는 동안 글 작성·팔로우의 INSERT가 전부 멈췄다 — 브로커가 죽으면
+ * send-timeout(10초)씩. READ COMMITTED는 검색에 간격 잠금을 쓰지 않아 집은 행만 잠근다. 이 트랜잭션은
+ * 집은 행을 지우거나 실패를 기록할 뿐이라 반복 읽기 보장이 필요 없다. (docs/case-studies/16)
  */
 @Component
 public class OutboxRelay {
@@ -44,7 +51,7 @@ public class OutboxRelay {
     }
 
     @Scheduled(fixedDelayString = "${newsfeed.outbox.poll-interval}")
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void relay() {
         List<Row> rows = jdbcTemplate.query(
                 "SELECT id, topic, message_key, payload FROM outbox_events ORDER BY id LIMIT ? FOR UPDATE SKIP LOCKED",
