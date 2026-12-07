@@ -152,6 +152,23 @@ class DeadLetterReplayIntegrationTest {
     }
 
     @Test
+    void 재처리_횟수_헤더가_잘못된_메시지는_실행을_멈추지_않고_보류한다() throws Exception {
+        drainOtherDeadLetters();
+        for (String bad : List.of("abc", "-5")) {
+            ProducerRecord<String, String> record = new ProducerRecord<>(FanoutConsumerErrorConfig.POST_CREATED_DLT, 0, "1",
+                    "{\"postId\":888000222,\"authorId\":1,\"createdAt\":1000}");
+            record.headers().add("dlt-replay-count", bad.getBytes(StandardCharsets.UTF_8));
+            kafkaTemplate.send(record).get();
+        }
+
+        String result = management().post().uri("/actuator/deadletters/{topic}", Topics.POST_CREATED)
+                .contentType(MediaType.APPLICATION_JSON).body("{\"max\":100}")
+                .retrieve().body(String.class);
+
+        assertThat(result).contains("\"replayed\":0,").contains("\"parked\":2,");
+    }
+
+    @Test
     void 재처리할_수_없는_토픽은_거부한다() {
         Integer status = management().post().uri("/actuator/deadletters/{topic}", "unknown-topic")
                 .contentType(MediaType.APPLICATION_JSON).body("{\"max\":1}")

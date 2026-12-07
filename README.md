@@ -141,7 +141,7 @@ curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'    # likeCount=1, replyCount=
 ./gradlew test      # Docker 필요 (Testcontainers가 MySQL·Redis·Kafka를 띄움)
 ```
 
-**147개 테스트, 모두 통과.**
+**148개 테스트, 모두 통과.**
 
 | 종류 | 대상 |
 |------|------|

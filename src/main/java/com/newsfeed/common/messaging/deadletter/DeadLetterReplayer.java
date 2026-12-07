@@ -208,9 +208,21 @@ public class DeadLetterReplayer {
         return out;
     }
 
-    private static int replayCount(Headers headers) {
+    /**
+     * 헤더가 없으면 0. 숫자가 아니거나 음수면 한도에 닿은 것으로 본다 — 예외를 던지면 그 메시지가 실행 전체를
+     * 매번 멈추고(poison pill), 음수를 그대로 쓰면 한도를 우회한다. 헤더는 이 도구만 쓰므로 이상한 값은 보류해 사람이 본다.
+     */
+    private int replayCount(Headers headers) {
         String value = header(headers, REPLAY_COUNT_HEADER);
-        return value == null ? 0 : Integer.parseInt(value);
+        if (value == null) {
+            return 0;
+        }
+        try {
+            int count = Integer.parseInt(value.trim());
+            return count < 0 ? properties.maxReplays() : count;
+        } catch (NumberFormatException e) {
+            return properties.maxReplays();
+        }
     }
 
     private static String header(Headers headers, String key) {
