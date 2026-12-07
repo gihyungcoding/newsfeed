@@ -95,7 +95,7 @@ docker compose up -d --wait     # MySQL · Redis · Kafka 기동
 docker compose --profile observability up -d   # Prometheus http://localhost:9090 (Alerts 탭), Grafana http://localhost:3000
 ```
 
-앱의 관리 포트(8091)를 수집한다. 대시보드 "Newsfeed — 장애 탐지"와 경보 규칙 8개가 자동으로 올라온다 ([케이스 08](docs/case-studies/08-failure-detection-observability.md)).
+앱의 관리 포트(8091)를 수집한다. 대시보드 "Newsfeed — 장애 탐지"와 경보 규칙 9개가 자동으로 올라온다 ([케이스 08](docs/case-studies/08-failure-detection-observability.md)).
 
 ### 5분 데모
 
@@ -141,7 +141,7 @@ curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'    # likeCount=1, replyCount=
 ./gradlew test      # Docker 필요 (Testcontainers가 MySQL·Redis·Kafka를 띄움)
 ```
 
-**143개 테스트, 모두 통과.**
+**147개 테스트, 모두 통과.**
 
 | 종류 | 대상 |
 |------|------|
@@ -149,7 +149,7 @@ curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'    # likeCount=1, replyCount=
 | 유스케이스 단위 (Mockito) | 팔로우·좋아요의 멱등성과 동시성 경합, 하이브리드 팬아웃 분기, 피드 병합·중복 제거·커서, look-aside 캐시/DB 폴백, 횟수 조립 |
 | E2E (Testcontainers) | 발행 → Kafka → 팬아웃 → 피드 조회 전체 파이프라인, celebrity push 생략 + pull 병합, 좋아요·답글이 횟수와 `likedByMe`에 반영 |
 | 시간·경계 시나리오 | 캐시 TTL 만료 후의 쓰기·재구성(키 삭제로 재현), 같은 밀리초 항목의 페이지 경계(created_at 정렬로 재현) |
-| 장애 주입·중복 전달 | Kafka 발행 1회 실패 후에도 팔로워 피드 도착(outbox 재시도), 팬아웃 반복 실패 시 DLT 적재, 같은 이벤트 재처리·상한 밖 지연 중복에도 피드 불변 |
+| 장애 주입·중복 전달 | Kafka 발행 1회 실패 후에도 팔로워 피드 도착(outbox 재시도), 팬아웃 반복 실패 시 DLT 적재와 원인 수정 후 재처리(재실패 메시지 반복 방지·횟수 한도), 같은 이벤트 재처리·상한 밖 지연 중복에도 피드 불변 |
 | 재시도 안전성 | 같은 Idempotency-Key의 순차·동시 재시도에 글·답글 1개, 키를 다른 본문에 재사용하면 422 |
 | Redis 장애 | 테스트 Redis를 실제로 `docker pause`한 채 API 정상 응답, 복구 후 장애 중 글의 팬아웃·갱신을 놓친 캐시 정리, 팬아웃이 DLT로 버려지지 않음 |
 
@@ -158,6 +158,7 @@ curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'    # likeCount=1, replyCount=
 - `perf/` — k6 피드 조회 부하 테스트, 요청당 Redis 명령·SQL 수 집계 ([케이스 03](docs/case-studies/03-feed-read-path-round-trips.md))
 - `fault-injection/detect.sh` — 배경 트래픽을 흘리며 Redis·Kafka 장애를 주입하고, Prometheus 경보가 울리기까지(탐지 시간)와 복구 후 해제까지를 측정 ([케이스 08](docs/case-studies/08-failure-detection-observability.md))
 - `fault-injection/redis-down.sh` — Redis를 멈추거나(`stop`) 동결(`pause`)한 채 주요 API의 응답과 복구 후 반영 여부 확인 ([케이스 07](docs/case-studies/07-redis-outage-total-failure.md))
+- `GET/POST :8091/actuator/deadletters` — DLT에 쌓인 메시지 확인과 원래 토픽으로 재처리(토픽 허용 목록, 실행 시작 시점까지만, 3회 넘으면 보류) ([케이스 13](docs/case-studies/13-dead-letter-replay.md))
 - `fault-injection/kafka-down.sh` — 브로커를 내린 채 글을 쓰고 복구 후 팔로워 피드 도착 여부 확인, 앱 강제 종료 옵션 ([케이스 05](docs/case-studies/05-post-created-event-loss.md))
 
 ## 케이스 스터디
@@ -178,6 +179,7 @@ curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'    # likeCount=1, replyCount=
 | [10](docs/case-studies/10-follow-change-existing-feed.md) | 팔로우를 바꿔도 이미 만들어진 피드가 그대로임 | 알려진 한계 → 재현 테스트 | 증분 갱신 대신 무효화+재구성(순서·중복 무관), outbox로 순환 의존 회피, 낡은 재구성을 막는 무효화 토큰 |
 | [11](docs/case-studies/11-rebuild-vs-new-post-race.md) | 피드를 재구성하는 사이에 올라온 글이 빠짐 | 케이스 10에서 감수한 한계 → 재현 테스트 | "없으면 재구성이 채운다"는 전제의 시점 분석, 케이스 10의 토큰을 재구성 표시로 확장(비활성 팔로워에게는 키를 만들지 않음), 팬아웃 스크립트 비용 측정 |
 | [12](docs/case-studies/12-author-posts-replies-rebuild-race.md) | celebrity 글과 답글 캐시에도 남아 있던 재구성 경쟁 | 케이스 11에서 범위 밖으로 둔 한계 → 재현 테스트 | 커밋 직후 동기 갱신이라 피드보다 창이 열리기 쉬움, 캐시별 복사 대신 공통 완전성 규칙으로 올림, 재시도 여부를 캐시 성격에 따라 다르게 |
+| [13](docs/case-studies/13-dead-letter-replay.md) | DLT에 쌓인 메시지를 되돌릴 방법이 없음 | 케이스 05·08의 남은 과제 → 재현 테스트 | 재처리 안전성은 컨슈머 성질(순서 무관·멱등)로 판단해 토픽 허용 목록, 시작 시점 끝 오프셋으로 재실패 반복 차단, 헤더로 재처리 횟수를 이어 한도 후 보류 |
 
 ## 개발 중 실제로 겪고 해결한 문제들
 
@@ -192,7 +194,7 @@ curl -s "$BASE/api/feed?size=20" -H 'X-USER-ID: 2'    # likeCount=1, replyCount=
 
 ## 알려진 한계와 다음 단계
 
-- **DLT 재처리 도구 없음**: DLT 적재는 경보로 탐지되지만(케이스 08), 원인을 고친 뒤 원래 토픽으로 되돌리는 작업은 수동입니다. 분산 트레이싱·알림 라우팅(Alertmanager)도 아직 없습니다 → [케이스 08](docs/case-studies/08-failure-detection-observability.md) §5
+- **관리 포트에 인증 없음**: 지표와 DLT 재처리(쓰기 작업)가 내부망 전용 포트로만 보호됩니다. 분산 트레이싱·알림 라우팅(Alertmanager)도 아직 없습니다 → [케이스 13](docs/case-studies/13-dead-letter-replay.md) §6, [케이스 08](docs/case-studies/08-failure-detection-observability.md) §5
 - celebrity 포스트의 **깊은 페이지네이션 미지원** (`author-posts` 캐시는 최근 100개) → [docs/03-detailed-design.md §3.4](docs/03-detailed-design.md)
 - 인증은 헤더 신뢰 방식, 처리율 제한은 고정 윈도 — 각각 JWT / 토큰 버킷으로 교체 지점이 한 곳에 격리되어 있음
 - 이미지·비디오(CDN), 알림, 랭킹, 다중 리전은 범위 밖

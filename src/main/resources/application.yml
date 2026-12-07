@@ -59,7 +59,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info,metrics,prometheus   # prometheus: Prometheus 수집용 (docs/case-studies/08)
+        include: health,info,metrics,prometheus,deadletters   # prometheus: 수집용 (case 08), deadletters: DLT 재처리 (case 13)
   metrics:
     distribution:
       # 백분위 계산은 Prometheus(histogram_quantile)에서 한다 — 인스턴스별 백분위는 합칠 수 없다
@@ -98,6 +98,9 @@ newsfeed:
   idempotency:                   # 글·답글 작성의 Idempotency-Key
     retention: 24h               # 클라이언트 재시도 구간보다 길게
     purge-interval: 10m
+  dead-letter:                   # DLT 재처리 (관리 포트 /actuator/deadletters)
+    max-replays: 3               # 한 메시지의 재처리 한도 — 넘으면 보류
+    replay-timeout: 30s          # 한 번 실행의 시간 상한
   outbox:                        # post-created 등 이벤트 발행 (Transactional Outbox)
     poll-interval: 200ms         # 미발행 이벤트 확인 주기 — 정상 시 발행 지연의 상한
     batch-size: 100

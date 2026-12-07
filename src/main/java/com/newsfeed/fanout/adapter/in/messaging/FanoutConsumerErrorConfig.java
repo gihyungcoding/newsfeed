@@ -24,21 +24,22 @@ import tools.jackson.core.JacksonException;
  *
  * <ul>
  *   <li>일시 장애: 지수 백오프로 재시도해 장애가 지나가길 기다린다 (0.5s → 1s → 2s → 4s → 5s).</li>
- *   <li>재시도로 해결되지 않으면 post-created.DLT로 옮긴다. 원본 메시지와 예외 정보가 헤더에 남으므로
- *       원인을 고친 뒤 다시 흘려보낼 수 있다 — 조용히 버리지 않는다.</li>
+ *   <li>재시도로 해결되지 않으면 원본 토픽의 DLT({topic}.DLT)로 옮긴다. 원본 메시지와 예외 정보가 헤더에 남으므로
+ *       원인을 고친 뒤 관리 포트의 /actuator/deadletters로 다시 흘려보낸다 — 조용히 버리지 않는다
+ *       (common.messaging.deadletter.DeadLetterReplayer).</li>
  *   <li>역직렬화 실패는 재시도해도 결과가 같으니 바로 DLT로 보낸다.</li>
  * </ul>
  */
 @Configuration
 public class FanoutConsumerErrorConfig {
 
-    public static final String POST_CREATED_DLT = Topics.POST_CREATED + ".DLT";
+    public static final String POST_CREATED_DLT = Topics.deadLetterOf(Topics.POST_CREATED);
 
     @Bean
     DefaultErrorHandler fanoutErrorHandler(KafkaTemplate<String, String> kafkaTemplate, FanoutInfraRetryProperties infraRetry,
                                            MeterRegistry meterRegistry) {
         DeadLetterPublishingRecoverer deadLetter = new DeadLetterPublishingRecoverer(kafkaTemplate,
-                (record, e) -> new TopicPartition(record.topic() + ".DLT", record.partition()));
+                (record, e) -> new TopicPartition(Topics.deadLetterOf(record.topic()), record.partition()));
         // 이 처리기는 모든 리스너가 함께 쓴다. DLT는 원본 토픽별로 나눈다.
         // DLT에 들어간 메시지 = 팔로워 피드에 빠진 글(post-created) 또는 반영되지 않은 팔로우(follow-changed). 0이 아니면 사람이 봐야 한다
         Counter deadLettered = Counter.builder("newsfeed.fanout.dead.letter")
@@ -78,7 +79,7 @@ public class FanoutConsumerErrorConfig {
 
     @Bean
     NewTopic followChangedDeadLetterTopic() {
-        return TopicBuilder.name(Topics.FOLLOW_CHANGED + ".DLT").partitions(3).replicas(1).build();
+        return TopicBuilder.name(Topics.deadLetterOf(Topics.FOLLOW_CHANGED)).partitions(3).replicas(1).build();
     }
 
     /** DLT는 원본과 같은 파티션 번호로 보내므로 파티션 수를 맞춘다. */

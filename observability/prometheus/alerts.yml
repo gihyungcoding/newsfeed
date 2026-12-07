@@ -35,7 +35,16 @@ groups:
         labels: {severity: ticket}
         annotations:
           summary: "최근 10분간 팬아웃 메시지가 DLT로 옮겨짐"
-          runbook: "docs/case-studies/05-post-created-event-loss.md"
+          runbook: "docs/case-studies/13-dead-letter-replay.md"
+
+      - alert: DeadLetterParked
+        # 재처리 한도를 넘겨 보류된 메시지 — 재처리로는 해결되지 않는 결함이다. 보류된 메시지는 다시 보내지 않으므로
+        # 원인을 고친 뒤 로그의 위치(토픽-파티션@오프셋)로 직접 다뤄야 한다
+        expr: increase(newsfeed_dead_letter_replay_total{result="parked"}[1h]) > 0
+        labels: {severity: ticket}
+        annotations:
+          summary: "DLT 재처리 한도를 넘겨 보류된 메시지가 있음 ({{ $labels.topic }})"
+          runbook: "docs/case-studies/13-dead-letter-replay.md"
 
       - alert: FanoutSlow
         # 글이 팔로워 피드에 들어가기까지(작성 → 팬아웃 완료) p99가 30초를 넘음
