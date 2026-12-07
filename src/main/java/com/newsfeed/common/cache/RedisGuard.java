@@ -50,6 +50,7 @@ public class RedisGuard {
     private final CircuitBreaker breaker;
     private final int maxPendingInvalidations;
     private final Set<String> pendingInvalidations = ConcurrentHashMap.newKeySet();
+    private volatile Throwable lastError;
 
     public RedisGuard(StringRedisTemplate redisTemplate, RedisGuardProperties properties) {
         this(redisTemplate, properties, new SimpleMeterRegistry());
@@ -62,7 +63,11 @@ public class RedisGuard {
         CircuitBreakerRegistry registry = CircuitBreakerRegistry.of(CircuitBreakerConfig.custom()
                 .failureRateThreshold(50)
                 .minimumNumberOfCalls(properties.minimumCalls())
-                .slidingWindowSize(Math.max(properties.minimumCalls(), 20))
+                // 시간 기준 창: "최근 N초 호출 중 절반 실패". 예전의 "최근 20건 중 절반"은 초당 수천 건을 부르는 지금
+                // 몇 ms 분량이라, 0.3초 순간 정지에 진행 중이던 호출 10여 건이 함께 타임아웃나면 서킷이 5초간 열렸다
+                // (docs/case-studies/14). 대가: 진짜 장애도 창 길이만큼 늦게 알아챈다 — 그동안은 호출마다 타임아웃을 기다린다
+                .slidingWindowType(CircuitBreakerConfig.SlidingWindowType.TIME_BASED)
+                .slidingWindowSize((int) Math.max(1, properties.slidingWindow().toSeconds()))
                 .waitDurationInOpenState(properties.waitInOpenState())
                 .permittedNumberOfCallsInHalfOpenState(3)
                 .automaticTransitionFromOpenToHalfOpenEnabled(true)
@@ -76,8 +81,13 @@ public class RedisGuard {
         Gauge.builder("newsfeed.redis.pending.invalidations", pendingInvalidations, Set::size)
                 .description("Redis 장애 중 갱신을 놓쳐 복구 후 삭제를 기다리는 캐시 키 수")
                 .register(meterRegistry);
-        breaker.getEventPublisher().onStateTransition(e ->
-                log.warn("Redis 서킷 {} → {}", e.getStateTransition().getFromState(), e.getStateTransition().getToState()));
+        // 왜 열렸는지 남긴다 — 연결 실패, 명령 타임아웃, 커넥션 풀 고갈은 대응이 전부 다르다
+        breaker.getEventPublisher().onError(e -> lastError = e.getThrowable());
+        breaker.getEventPublisher().onStateTransition(e -> {
+            Throwable cause = lastError;
+            log.warn("Redis 서킷 {} → {} (직전 실패: {})", e.getStateTransition().getFromState(),
+                    e.getStateTransition().getToState(), cause == null ? "없음" : rootCause(cause));
+        });
     }
 
     public <T> T read(Supplier<T> operation, T fallback) {
@@ -154,6 +164,14 @@ public class RedisGuard {
             return;
         }
         pendingInvalidations.addAll(keys);
+    }
+
+    private static String rootCause(Throwable t) {
+        Throwable root = t;
+        while (root.getCause() != null && root.getCause() != root) {
+            root = root.getCause();
+        }
+        return t.getClass().getSimpleName() + " / " + root.getClass().getName() + ": " + root.getMessage();
     }
 
     private <T> T call(Supplier<T> operation) {

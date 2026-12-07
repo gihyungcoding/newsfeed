@@ -78,7 +78,7 @@ class RateLimitInterceptorTest {
     }
 
     private RedisGuard guard() {
-        return new RedisGuard(redisTemplate, new RedisGuardProperties(Duration.ofSeconds(5), 10, 1000));
+        return new RedisGuard(redisTemplate, new RedisGuardProperties(Duration.ofSeconds(5), 10, 1000, Duration.ofSeconds(2)));
     }
 
     private RateLimitProperties limit(int requestsPerSecond) {

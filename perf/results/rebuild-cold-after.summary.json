@@ -1,0 +1,19 @@
+{
+  "label": "rebuild-cold-after",
+  "mode": "cold",
+  "post_rate": 0,
+  "follow_rate": 0,
+  "feed_reads": 16523,
+  "feed_rps": 545.9,
+  "feed_latency_ms": {
+    "p(50)": 29.0,
+    "p(95)": 73.1,
+    "p(99)": 117.0,
+    "max": 402.5
+  },
+  "feed_non_200_rate": 0,
+  "rebuild_queries": 1998,
+  "db_fallback": 0,
+  "rejected_503": 0,
+  "hikari_pending_max": 0
+}

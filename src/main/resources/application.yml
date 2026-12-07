@@ -80,7 +80,8 @@ newsfeed:
   redis:
     guard:                       # Redis 서킷 브레이커 (RedisGuard)
       wait-in-open-state: 5s     # 열린 뒤 다시 시도하기까지
-      minimum-calls: 10
+      minimum-calls: 10          # 창 안에 이만큼 모여야 실패율을 판단한다
+      sliding-window: 2s         # 실패율 계산 창 — 이보다 짧게 끝나는 순간 정지는 장애로 보지 않는다 (case 14)
       max-pending-invalidations: 100000
   fanout:
     infra-retry:                 # 피드 캐시 장애 중 팬아웃 재시도 — DLT로 보내지 않고 복구까지 기다린다

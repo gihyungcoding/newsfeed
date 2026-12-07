@@ -18,7 +18,7 @@ class RedisGuardTest {
 
     private final StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
     private final RedisGuard guard = new RedisGuard(redisTemplate,
-            new RedisGuardProperties(Duration.ofMillis(100), 2, 1000), new SimpleMeterRegistry());
+            new RedisGuardProperties(Duration.ofMillis(100), 2, 1000, Duration.ofSeconds(10)), new SimpleMeterRegistry());
 
     @Test
     void 장애_후_요청이_없어도_HALF_OPEN에서_갱신을_놓친_캐시를_정리한다() throws Exception {
@@ -50,7 +50,7 @@ class RedisGuardTest {
     /** 운영 설정(application.yml)과 같은 값의 가드. 위의 가드는 정리 동작을 보려고 일부러 아주 민감하게 만든 것이다. */
     private RedisGuard productionLikeGuard() {
         return new RedisGuard(mock(StringRedisTemplate.class),
-                new RedisGuardProperties(Duration.ofSeconds(5), 10, 100_000), new SimpleMeterRegistry());
+                new RedisGuardProperties(Duration.ofSeconds(5), 10, 100_000, Duration.ofSeconds(2)), new SimpleMeterRegistry());
     }
 
     @Test

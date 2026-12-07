@@ -38,6 +38,7 @@ k6 run -q -e BASE_URL="$BASE_URL" -e FIRST_USER_ID="$FIRST_USER_ID" -e USER_COUN
   -e VUS="$VUS" -e DURATION=30s --summary-export "$OUT_DIR/$LABEL.k6.json" "$(dirname "$0")/feed-mixed.js" > /dev/null &
 K6=$!
 sleep 10
+echo "Redis 정지: $(python3 -c 'import datetime; print(datetime.datetime.now().strftime("%H:%M:%S.%f")[:-3])')"
 docker pause newsfeed-redis > /dev/null
 python3 -c "import time; time.sleep($BLIP_MS / 1000)"
 docker unpause newsfeed-redis > /dev/null
