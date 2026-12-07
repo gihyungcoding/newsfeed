@@ -45,7 +45,11 @@ import static org.mockito.Mockito.reset;
  * 실패"로 주입해, 실제 오류 처리기를 거쳐 DLT에 쌓이게 한다.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = "management.server.port=0")
+        properties = {
+                "management.server.port=0",
+                "management.prometheus.metrics.export.enabled=true", // 테스트는 기본으로 내보내기를 끈다
+                "newsfeed.management.auth.monitor-password={noop}test-monitor",
+                "newsfeed.management.auth.operator-password={noop}test-operator"})
 @AutoConfigureMockMvc
 @Import(TestcontainersConfiguration.class)
 class DeadLetterReplayIntegrationTest {
@@ -176,8 +180,10 @@ class DeadLetterReplayIntegrationTest {
         assertThat(status).isEqualTo(400);
     }
 
+    /** DLT 조회·재처리는 운영자 계정만 할 수 있다 (docs/case-studies/17). */
     private RestClient management() {
-        return RestClient.create("http://localhost:" + managementPort);
+        return RestClient.builder().baseUrl("http://localhost:" + managementPort)
+                .defaultHeaders(h -> h.setBasicAuth("operator", "test-operator")).build();
     }
 
     private boolean inFeed(long userId, long postId) {
